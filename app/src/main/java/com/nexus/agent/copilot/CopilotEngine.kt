@@ -71,6 +71,9 @@ object CopilotEngine {
     /** 本地模型首次装载时的额外容忍（1.3GB 装载可能几十秒，不能算进请求超时） */
     private const val LOCAL_LOAD_TIMEOUT_MS = 180_000L
 
+    /** 执行步骤推送到灵动岛的最小间隔：岛上一句要逐字播完，太密就只剩闪烁 */
+    private const val STEP_PUSH_MS = 1200L
+
     /**
      * 赛博陪玩提示词（用户指定口径：毒舌网友、不带 AI 废话）。
      *
@@ -554,8 +557,26 @@ object CopilotEngine {
         }
 
         var summary: String? = null
+        // 执行步骤上岛的节流时间戳：Executor 每一步都会回调，不节流岛根本播不完一句
+        var lastStepPushAt = 0L
         try {
-            AgentRunner.runTask(goal).collect { event ->
+            AgentRunner.runTask(
+                goal,
+                onThinking = { line ->
+                    // 0.7.11：多步任务的执行步骤（观察屏幕 / 点击 / 打开）直接推灵动岛，
+                    // 用户不用点开任何页面就能看到它正在干什么。
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastStepPushAt >= STEP_PUSH_MS) {
+                        lastStepPushAt = now
+                        runCatching {
+                            CopilotIslandOverlay.showStatus(
+                                humanizeStep(line),
+                                CopilotIslandOverlay.StatusKind.THINKING
+                            )
+                        }
+                    }
+                }
+            ).collect { event ->
                 val msg = event.message
                 when {
                     msg.startsWith("任务完成：") -> summary = msg.removePrefix("任务完成：")
@@ -565,7 +586,18 @@ object CopilotEngine {
                         say(ctx, step, null)
                         if (chatty) PersonaEngine.addActionItem("执行中", step)
                     }
-                    else -> Log.d(TAG, "[${event.level}] $msg")
+                    else -> {
+                        Log.d(TAG, "[${event.level}] $msg")
+                        // 失败/中止这类事件不受节流限制，红底直接顶上，让用户立刻知道出事
+                        if (msg.contains("❌") || msg.contains("中止")) {
+                            runCatching {
+                                CopilotIslandOverlay.showStatus(
+                                    msg.replace("❌", "").trim().take(40),
+                                    CopilotIslandOverlay.StatusKind.ERROR
+                                )
+                            }
+                        }
+                    }
                 }
             }
             val finalText = summary?.takeIf { it.isNotBlank() } ?: "任务跑完了，没拿到结果"
@@ -581,6 +613,25 @@ object CopilotEngine {
             say(ctx, msg, onReply)
             return msg
         }
+    }
+
+    /**
+     * 把 Executor 的步骤文案翻成人话再送上灵动岛。
+     *
+     * 原始格式是 `[3] 执行 click_text {text=确定}`，贴在岛上太技术；
+     * 这里只做「去序号 + 动词汉化」，不改细节，避免把有用信息抹掉。
+     */
+    private fun humanizeStep(raw: String): String {
+        var s = raw.trim().replace(Regex("^\\[\\d+\\]\\s*"), "")
+        s = s.replace("执行 click_text", "正在点击")
+            .replace("执行 click_id", "正在点击")
+            .replace("执行 input_text", "正在输入")
+            .replace("执行 open_app", "正在打开")
+            .replace("执行 press_back", "正在返回")
+            .replace("执行 press_home", "正在回桌面")
+            .replace("执行 scroll", "正在滑动")
+            .replace("执行 long_press", "正在长按")
+        return s.take(40)
     }
 
     /**
