@@ -117,7 +117,9 @@ import org.json.JSONArray
 import rikka.shizuku.Shizuku
 
 /**
- * 主界面 —— Scaffold + NavigationBar 三 Tab（首页 / 任务 / 设置）。
+ * 主界面 —— Scaffold + NavigationBar 四 Tab（首页 / 设置 / 对话 / 插件）。
+ *
+ * 0.7.11：设置页拆到 SettingsTab.kt，副驾驶开关面板换成人格聊天流 PersonaTab.kt。
  */
 class MainActivity : ComponentActivity() {
 
@@ -701,7 +703,7 @@ fun NexusHome(
                 tabs = listOf(
                     "🏠" to "首页",
                     "⚙️" to "设置",
-                    "🛸" to "副驾驶",
+                    "🛸" to "对话",
                     "🧩" to "插件"
                 ),
                 onSelect = { idx ->
@@ -748,7 +750,7 @@ fun NexusHome(
                     onOpenTaskArchive = { archiveOpen = true },
                     experimentalVersion = experimentalVersion
                 )
-                2 -> CopilotTab()
+                2 -> PersonaTab()
                 3 -> PluginTab()
             }
         }

@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,6 +100,8 @@ import com.nexus.agent.ui.theme.LunaOnBackground
 import com.nexus.agent.ui.theme.LunaOnSurfaceVariant
 import com.nexus.agent.ui.theme.LunaWarnFg
 import com.nexus.agent.ui.theme.LunaPrimary
+import com.nexus.agent.ui.theme.LunaOutline
+import com.nexus.agent.ui.theme.LunaSurface
 import com.nexus.agent.ui.theme.LunaSurfaceAlt
 import com.nexus.agent.ui.theme.NexusAgentTheme
 import com.nexus.agent.util.AnnouncementChecker
@@ -153,6 +156,10 @@ internal fun SettingsTab(
     var assistantName by remember { mutableStateOf(CopilotConfig.assistantName(context)) }
     var nameError by remember { mutableStateOf("") }
 
+    // 灵动岛 / 情绪陪玩（0.7.11 从副驾驶页挪过来：那个页面已改成聊天流）
+    var islandEnabled by remember { mutableStateOf(CopilotConfig.isIslandEnabled(context)) }
+    var companionEnabled by remember { mutableStateOf(CopilotConfig.isCompanionEnabled(context)) }
+
     LaunchedEffect(Unit) { permissionText = onPermissionStatus() }
 
     Column(
@@ -200,6 +207,66 @@ internal fun SettingsTab(
                 color = LunaOnSurfaceVariant
             )
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 灵动岛：开着才有顶部胶囊（0.7.11 支持拖动 + 左右吸附）
+        SettingSwitchRow(
+            title = "灵动岛",
+            desc = "屏幕顶部的黑色胶囊，可以拖动、会自动贴边",
+            checked = islandEnabled,
+            onCheckedChange = { on ->
+                islandEnabled = on
+                CopilotConfig.setIslandEnabled(context, on)
+                if (on) {
+                    if (!CopilotIslandOverlay.show(context)) {
+                        islandEnabled = false
+                        CopilotConfig.setIslandEnabled(context, false)
+                        Toast.makeText(
+                            context,
+                            "需要悬浮窗权限：设置 → 应用 → 宏月 → 悬浮窗",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    CopilotIslandOverlay.hide()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        SettingSwitchRow(
+            title = "情绪陪玩",
+            desc = "画面突变（死亡 / 爆炸 / 秀操作）时自动发弹幕",
+            checked = companionEnabled,
+            onCheckedChange = { on ->
+                companionEnabled = on
+                CopilotConfig.setCompanionEnabled(context, on)
+                if (on) {
+                    if (!CopilotIslandOverlay.isShowing()) CopilotIslandOverlay.show(context)
+                    CopilotEngine.start(context)
+                    if (!NexusAccessibilityService.isServiceRunning(context)) {
+                        Toast.makeText(
+                            context,
+                            "提示：情绪陪玩靠无障碍截图，请先在首页开启无障碍",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    CopilotEngine.stop()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            "隐私熔断：前台是银行 / 支付 / 证券 / 密码类应用时自动停止截屏，离开后恢复；" +
+                "截图只在内存里分析，不上传。",
+            style = MaterialTheme.typography.bodySmall,
+            color = LunaOnSurfaceVariant,
+            lineHeight = 17.sp
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -814,4 +881,41 @@ fun AsrConfigDialog(
             }
         }
     )
+}
+
+/** 设置页的开关行（0.7.11 从 CopilotTab 抽过来，样式保持一致） */
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = LunaOnBackground)
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = LunaOnSurfaceVariant,
+                lineHeight = 17.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = LunaSurface,
+                checkedTrackColor = LunaPrimary,
+                uncheckedThumbColor = LunaSurface,
+                uncheckedTrackColor = LunaOutline,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
 }

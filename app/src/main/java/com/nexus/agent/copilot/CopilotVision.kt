@@ -106,6 +106,13 @@ object CopilotVision {
         localPrompt: String,
         localTextPrompt: String,
         preferCloud: Boolean = false,
+        /**
+         * 多轮历史（最近的在最后）。默认空 = 单轮，与旧行为完全一致。
+         *
+         * 只在云端请求里真正生效；本地 2B 模型不吃 messages 数组，
+         * 历史由调用方拼进 localPrompt（见 CopilotEngine）。
+         */
+        history: List<LlmClient.Message> = emptyList(),
         onStage: ((String) -> Unit)? = null
     ): Answer {
         // ---- 1. 本地 Qwen2-VL ----
@@ -149,7 +156,7 @@ object CopilotVision {
         }
 
         // ---- 2. 云端兜底（可能是视觉，也可能是纯文本降级）----
-        return when (val cloud = askCloud(context, systemPrompt, userText, bitmap)) {
+        return when (val cloud = askCloud(context, systemPrompt, userText, bitmap, history)) {
             is CloudResult.Ok -> Answer(
                 raw = cloud.text,
                 source = "cloud",
@@ -189,7 +196,8 @@ object CopilotVision {
         context: Context,
         systemPrompt: String,
         userText: String,
-        bitmap: Bitmap?
+        bitmap: Bitmap?,
+        history: List<LlmClient.Message> = emptyList()
     ): CloudResult = withContext(Dispatchers.IO) {
         val visionProvider = LlmClientFactory.getEffectiveVisionProvider(context)
         var provider = visionProvider
@@ -248,12 +256,17 @@ object CopilotVision {
         try {
             val client = LlmClientFactory.create(provider, context)
             Log.i(TAG, "云端请求 provider=$provider model=$model 图=$sendImage")
-            val raw = client.chat(
-                listOf(
-                    LlmClient.Message("system", system),
-                    LlmClient.Message("user", parts)
-                )
-            ).trim()
+            // 历史插在 system 之后、本轮 user 之前：
+            // 这样模型既知道"自己是谁"，也知道"刚才聊到哪"
+            val messages = buildList {
+                add(LlmClient.Message("system", system))
+                if (history.isNotEmpty()) {
+                    Log.i(TAG, "带上历史 ${history.size / 2} 轮")
+                    addAll(history)
+                }
+                add(LlmClient.Message("user", parts))
+            }
+            val raw = client.chat(messages).trim()
             if (raw.isBlank()) {
                 CloudResult.Fail(CloudError.EmptyReply, "${provider}/${model} 返回空")
             } else {
@@ -339,7 +352,13 @@ object CopilotVision {
     fun buildFullSystemPrompt(
         toolSchemaJson: String,
         foregroundApp: String?,
-        assistantName: String = CopilotConfig.DEFAULT_ASSISTANT_NAME
+        assistantName: String = CopilotConfig.DEFAULT_ASSISTANT_NAME,
+        /**
+         * 聊天模式：回复可以长一些、允许带一点情绪与追问。
+         *
+         * 默认 false —— 灵动岛弹幕和首页指挥台都要短，超过 40 字就滚半天。
+         */
+        chatty: Boolean = false
     ): String = buildString {
         append(visionHeader(assistantName)).append("\n\n")
         append("当前前台应用：").append(foregroundApp ?: "未知").append("\n\n")
@@ -353,7 +372,11 @@ object CopilotVision {
         append("3) 需要多步才能完成的任务（如\u201C帮我把原神的每日委托领了\u201D\u201C去设置里连上 WiFi\u201D）：\n")
         append("{\"type\":\"task\",\"goal\":\"打开设置并连接 WiFi\",\"reply\":\"好，我去弄\"}\n\n")
         append("规则：\n")
-        append("- reply 是你对用户说的话，口语化、不超过 40 个字；\n")
+        if (chatty) {
+            append("- reply 是你对用户说的话，口语化，一般 1~3 句；不要用列表、加粗、标题；\n")
+        } else {
+            append("- reply 是你对用户说的话，口语化、不超过 40 个字；\n")
+        }
         append("- 能用单步工具解决就别用 task；打开应用一律用 open_app；\n")
         append("- 参数值必须是字符串 / 数字，不要写表达式；\n")
         append("- 如果用户只是闲聊、感慨、提问，一律 chat，不要硬找工具。")

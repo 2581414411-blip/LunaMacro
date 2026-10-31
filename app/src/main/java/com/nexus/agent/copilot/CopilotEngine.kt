@@ -197,7 +197,14 @@ object CopilotEngine {
         userText: String,
         onReply: ((String) -> Unit)? = null,
         onDone: (() -> Unit)? = null,
-        preferCloud: Boolean = false
+        preferCloud: Boolean = false,
+        /**
+         * 人格聊天模式（PersonaTab 用）。
+         *
+         * true 时会：带最近 6 轮历史、用放宽长度的提示词、把每轮写进聊天流。
+         * false（默认）= 原来的单轮弹幕行为，灵动岛和首页指挥台完全不受影响。
+         */
+        chatty: Boolean = false
     ) {
         val text = userText.trim()
         if (text.isBlank()) return
@@ -206,7 +213,7 @@ object CopilotEngine {
         bindIsland(ctx)
 
         if (isBusy) {
-            say(ctx, "我这边还在忙，点一下灵动岛可以中断", onReply)
+            say(ctx, "我这边还在忙，点一下灵动岛可以中断", onReply, toChat = chatty)
             return
         }
 
@@ -239,17 +246,30 @@ object CopilotEngine {
 
                 // 名字取用户设置（0.7.11 可自定义），三套提示词保持同一自称
                 val assistantName = CopilotConfig.assistantName(context)
-                val systemPrompt = CopilotVision.buildFullSystemPrompt(
-                    ToolRegistry.toJsonSchema(),
-                    label,
-                    assistantName
-                )
-                val localPrompt = CopilotVision.buildLocalPrompt(
+                // 人格模式走 PersonaEngine（人设 + 记忆摘要），否则保持原来的精简提示词
+                val systemPrompt = if (chatty) {
+                    PersonaEngine.systemPrompt(ctx, label, chatty = true)
+                } else {
+                    CopilotVision.buildFullSystemPrompt(
+                        ToolRegistry.toJsonSchema(),
+                        label,
+                        assistantName
+                    )
+                }
+                val localPromptBase = CopilotVision.buildLocalPrompt(
                     ToolRegistry.briefList(),
                     text,
                     label,
                     assistantName
                 )
+                // 本地 2B 模型不吃 messages 数组，把历史压成文本塞进 prompt
+                val localPrompt = if (chatty) {
+                    val memo = PersonaEngine.historyText()
+                    if (memo.isBlank()) localPromptBase
+                    else "前几轮聊过：\n$memo\n\n$localPromptBase"
+                } else {
+                    localPromptBase
+                }
                 val localTextPrompt = CopilotVision.buildLocalTextPrompt(
                     ToolRegistry.briefList(),
                     text,
@@ -265,6 +285,7 @@ object CopilotEngine {
                 } else {
                     REQUEST_TIMEOUT_MS
                 }
+                val history = if (chatty) PersonaEngine.historyMessages() else emptyList()
                 val answered = withTimeoutOrNull(budgetMs) {
                     CopilotVision.ask(
                         context = ctx,
@@ -274,6 +295,7 @@ object CopilotEngine {
                         localPrompt = localPrompt,
                         localTextPrompt = localTextPrompt,
                         preferCloud = preferCloud,
+                        history = history,
                         onStage = { stage ->
                             CopilotIslandOverlay.showStatus(stage, CopilotIslandOverlay.StatusKind.THINKING)
                         }
@@ -290,7 +312,8 @@ object CopilotEngine {
                         ctx,
                         "请求超时（${budgetMs / 1000} 秒），请检查网络或换个模型",
                         onReply,
-                        error = true
+                        error = true,
+                        toChat = chatty
                     )
                     return@launch
                 }
@@ -308,7 +331,7 @@ object CopilotEngine {
                         "[Copilot] 收到指令=$text, 模型选择=none, 耗时=${elapsedMs()}ms, " +
                             "状态=失败(${answer.error?.label ?: "未知"})"
                     )
-                    say(ctx, hint, onReply, error = true)
+                    say(ctx, hint, onReply, error = true, toChat = chatty)
                     return@launch
                 }
 
@@ -348,15 +371,52 @@ object CopilotEngine {
                 Log.d(TAG, "模型原文=${answer.raw?.take(160)}")
 
                 when (intent) {
-                    is CopilotIntent.Chat -> say(ctx, intent.reply + answer.notice, onReply)
+                    is CopilotIntent.Chat -> {
+                        val reply = intent.reply + answer.notice
+                        say(ctx, reply, onReply)
+                        if (chatty) {
+                            PersonaEngine.recordTurn(text, reply)
+                            PersonaEngine.addAssistantItem(reply)
+                        }
+                    }
                     is CopilotIntent.Action -> {
-                        say(ctx, intent.reply + answer.notice, onReply)
+                        val reply = intent.reply + answer.notice
+                        say(ctx, reply, onReply)
+                        if (chatty) PersonaEngine.addAssistantItem(reply)
+                        // 动作气泡：先报「要做什么」，跑完再报「做成了没」
+                        if (chatty) {
+                            PersonaEngine.addActionItem(
+                                "执行动作 · ${ToolRegistry.describe(intent.tool)}",
+                                describeParams(intent.params)
+                            )
+                        }
                         val result = executeAction(ctx, intent)
                         say(ctx, result, onReply)
+                        if (chatty) {
+                            PersonaEngine.addActionItem(
+                                "动作结果",
+                                result,
+                                ok = !result.startsWith("没办成") && !result.startsWith("执行失败")
+                            )
+                            PersonaEngine.recordTurn(text, "$reply $result")
+                        }
                     }
                     is CopilotIntent.Task -> {
-                        say(ctx, intent.reply + answer.notice, onReply)
-                        runAgentTask(ctx, intent.goal, onReply)
+                        val reply = intent.reply + answer.notice
+                        say(ctx, reply, onReply)
+                        if (chatty) {
+                            PersonaEngine.addAssistantItem(reply)
+                            PersonaEngine.addActionItem("开始执行任务", intent.goal)
+                        }
+                        val taskResult = runAgentTask(ctx, intent.goal, onReply, chatty)
+                        if (chatty && taskResult != null) {
+                            PersonaEngine.addActionItem(
+                                "任务结束",
+                                taskResult,
+                                ok = !taskResult.startsWith("已中断") && !taskResult.startsWith("执行出错")
+                            )
+                            PersonaEngine.recordTurn(text, "$reply $taskResult")
+                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -369,7 +429,13 @@ object CopilotEngine {
                     "[Copilot] 收到指令=$text, 模型选择=unknown, 耗时=${elapsedMs()}ms, " +
                         "状态=异常(${e.javaClass.simpleName})"
                 )
-                say(ctx, "我这边出错了：${e.message ?: e.javaClass.simpleName}", onReply, error = true)
+                say(
+                    ctx,
+                    "我这边出错了：${e.message ?: e.javaClass.simpleName}",
+                    onReply,
+                    error = true,
+                    toChat = chatty
+                )
             } finally {
                 if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
                 isBusy = false
@@ -411,7 +477,9 @@ object CopilotEngine {
         ctx: Context,
         text: String,
         onReply: ((String) -> Unit)? = null,
-        error: Boolean = false
+        error: Boolean = false,
+        /** 人格模式：把这句话也写进聊天流（失败/超时提示不能只飘在灵动岛上） */
+        toChat: Boolean = false
     ) {
         val t = text.trim()
         if (t.isEmpty()) return
@@ -425,6 +493,7 @@ object CopilotEngine {
         } catch (e: Throwable) {
             Log.w(TAG, "弹幕显示失败：${e.message}")
         }
+        if (toChat) PersonaEngine.addAssistantItem(t)
         onReply?.invoke(t)
     }
 
@@ -460,20 +529,28 @@ object CopilotEngine {
      * 执行过程中只在「子目标切换」和「最终结果」两处打扰用户，
      * 中间细节交给审计日志，避免灵动岛刷屏。
      */
-    private suspend fun runAgentTask(ctx: Context, goal: String, onReply: ((String) -> Unit)?) {
+    private suspend fun runAgentTask(
+        ctx: Context,
+        goal: String,
+        onReply: ((String) -> Unit)?,
+        /** 人格模式：把每一步也写进聊天流，让用户看到它在干什么 */
+        chatty: Boolean = false
+    ): String? {
         if (!ShizukuManager.isShizukuAvailable()) {
-            say(ctx, "要动手得先把 Shizuku / Stellar 连上", onReply)
-            return
+            val msg = "要动手得先把 Shizuku / Stellar 连上"
+            say(ctx, msg, onReply)
+            return msg
         }
         if (!NexusAccessibilityService.isServiceRunning(ctx)) {
-            say(ctx, "无障碍没开，我看不到界面，先去首页开启", onReply)
-            return
+            val msg = "无障碍没开，我看不到界面，先去首页开启"
+            say(ctx, msg, onReply)
+            return msg
         }
         // 站在支付/银行界面上，多步任务一律不代跑（无法保证不点到"确认/付款"）
         val fg = NexusAccessibilityService.currentForegroundPackage()
         if (SafetyPolicy.isSensitiveUi(ctx, fg)) {
             say(ctx, SafetyPolicy.SENSITIVE_UI_MSG, onReply)
-            return
+            return SafetyPolicy.SENSITIVE_UI_MSG
         }
 
         var summary: String? = null
@@ -484,19 +561,38 @@ object CopilotEngine {
                     msg.startsWith("任务完成：") -> summary = msg.removePrefix("任务完成：")
                     msg.startsWith("子目标 ") && msg.contains("：") -> {
                         // 形如「子目标 1/3：打开委托界面」——只在换目标时说一句
-                        say(ctx, msg.substringAfter("：").take(30), null)
+                        val step = msg.substringAfter("：").take(30)
+                        say(ctx, step, null)
+                        if (chatty) PersonaEngine.addActionItem("执行中", step)
                     }
                     else -> Log.d(TAG, "[${event.level}] $msg")
                 }
             }
-            say(ctx, summary?.takeIf { it.isNotBlank() } ?: "任务跑完了，没拿到结果", onReply)
+            val finalText = summary?.takeIf { it.isNotBlank() } ?: "任务跑完了，没拿到结果"
+            say(ctx, finalText, onReply)
+            return finalText
         } catch (e: kotlinx.coroutines.CancellationException) {
             Log.i(TAG, "任务被中断")
             say(ctx, "已中断当前任务", onReply)
             throw e
         } catch (e: Throwable) {
             Log.e(TAG, "任务执行异常", e)
-            say(ctx, "执行出错：${e.message ?: e.javaClass.simpleName}", onReply)
+            val msg = "执行出错：${e.message ?: e.javaClass.simpleName}"
+            say(ctx, msg, onReply)
+            return msg
+        }
+    }
+
+    /**
+     * 动作参数的可读摘要（放进「系统动作」气泡的副标题）。
+     *
+     * 只取前 3 个键值、每项截 24 字：参数里可能有长文本（要输入的内容），
+     * 全量展示会把气泡撑爆。
+     */
+    private fun describeParams(params: Map<String, Any?>): String {
+        if (params.isEmpty()) return ""
+        return params.entries.take(3).joinToString("，") { (k, v) ->
+            "$k=${v?.toString()?.take(24) ?: "null"}"
         }
     }
 
