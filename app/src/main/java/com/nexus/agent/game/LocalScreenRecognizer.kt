@@ -277,7 +277,8 @@ object LocalScreenRecognizer {
                     initialized = false
                     // native 侧会把真实原因（哪个路径不存在 / 对象为空）带上来，
                     // 别再让 UI 只说一句「装载失败」
-                    lastError = LocalRecognizerNative.lastError()?.takeIf { it.isNotBlank() }
+                    lastError = runCatching { LocalRecognizerNative.lastError() }
+                        .getOrNull()?.takeIf { it.isNotBlank() }
                         ?: "native create 返回 false（config.json 读不到，或 so 版本不匹配）"
                     Log.e(TAG, "create 失败：$lastError")
                 } else {
@@ -286,7 +287,8 @@ object LocalScreenRecognizer {
                     VisionStage.clear()
                     initialized = loaded
                     if (!loaded) {
-                        lastError = LocalRecognizerNative.lastError()?.takeIf { it.isNotBlank() }
+                        lastError = runCatching { LocalRecognizerNative.lastError() }
+                            .getOrNull()?.takeIf { it.isNotBlank() }
                             ?: "native load 返回 false（权重/内存问题）"
                         Log.e(TAG, "load 失败：$lastError")
                     }

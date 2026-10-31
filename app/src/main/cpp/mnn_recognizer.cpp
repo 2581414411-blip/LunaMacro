@@ -304,10 +304,11 @@ Java_com_nexus_agent_game_LocalRecognizerNative_release(JNIEnv* /*env*/, jobject
     gLlm.reset(nullptr);
 }
 
-} // extern "C"
-
 /** 最近一次 native 失败原因（空串 = 上一步成功）。失败时直接给 UI 看，不用猜。 */
 JNIEXPORT jstring JNICALL
 Java_com_nexus_agent_game_LocalRecognizerNative_lastError(JNIEnv* env, jobject /*thiz*/) {
     return env->NewStringUTF(gLastError.c_str());
 }
+
+} // extern "C"
+
