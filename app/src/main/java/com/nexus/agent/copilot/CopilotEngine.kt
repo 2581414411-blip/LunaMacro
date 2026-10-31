@@ -71,12 +71,18 @@ object CopilotEngine {
     /** 本地模型首次装载时的额外容忍（1.3GB 装载可能几十秒，不能算进请求超时） */
     private const val LOCAL_LOAD_TIMEOUT_MS = 180_000L
 
-    /** 赛博陪玩提示词（用户指定口径：毒舌网友、不带 AI 废话） */
-    private const val EMOTION_PROMPT =
-        "你是玩家的赛博陪玩。用不超过20个字发弹幕。" +
+    /**
+     * 赛博陪玩提示词（用户指定口径：毒舌网友、不带 AI 废话）。
+     *
+     * 名字读用户设置（0.7.11 起可自定义），未设置时回落默认。
+     */
+    private fun emotionPrompt(context: Context): String {
+        val name = CopilotConfig.assistantName(context)
+        return "你是 $name，玩家的赛博陪玩。用不超过20个字发弹幕。" +
             "如果玩家死了/受击，幸灾乐祸（如：'哈哈，被苦力怕炸飞了吧'）。" +
             "如果秀操作，疯狂夸赞（如：'666，这波走位无敌'）。" +
             "语气要像网友，不带AI废话。"
+    }
 
     /** 隐私熔断关键词（包名或应用名命中即停） */
     private val PRIVATE_KEYWORDS = listOf(
@@ -231,14 +237,18 @@ object CopilotEngine {
                     lastSkipReason = null
                 }
 
+                // 名字取用户设置（0.7.11 可自定义），三套提示词保持同一自称
+                val assistantName = CopilotConfig.assistantName(context)
                 val systemPrompt = CopilotVision.buildFullSystemPrompt(
                     ToolRegistry.toJsonSchema(),
-                    label
+                    label,
+                    assistantName
                 )
                 val localPrompt = CopilotVision.buildLocalPrompt(
                     ToolRegistry.briefList(),
                     text,
-                    label
+                    label,
+                    assistantName
                 )
                 val localTextPrompt = CopilotVision.buildLocalTextPrompt(
                     ToolRegistry.briefList(),
@@ -613,7 +623,7 @@ object CopilotEngine {
 
             // 推理用原始 720p 彩色帧（32×32 灰度只用于差分判定）
             val bubble = try {
-                generateBubble(bitmap)
+                generateBubble(ctx, bitmap)
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
@@ -636,8 +646,8 @@ object CopilotEngine {
      *
      * @param frame 触发突变的那一帧原图（720p 彩色），不是 32×32 灰度缩略图
      */
-    private suspend fun generateBubble(frame: Bitmap): String? {
-        val raw = LocalScreenRecognizer.infer(frame, EMOTION_PROMPT)
+    private suspend fun generateBubble(context: Context, frame: Bitmap): String? {
+        val raw = LocalScreenRecognizer.infer(frame, emotionPrompt(context))
         if (raw.isNullOrBlank()) {
             lastSkipReason = "本地模型未就绪（设置 → 下载本地模型）"
             Log.w(TAG, "本地推理无输出，跳过本次吐槽")

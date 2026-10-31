@@ -236,8 +236,14 @@ object CopilotVision {
         }
         parts.add(LlmClient.ContentPart(type = "text", text = userText))
 
-        // 不支持视觉时，必须换掉「你能看到屏幕」的声明，否则模型会对着空气描述画面
-        val system = if (sendImage) systemPrompt else systemPrompt.replace(VISION_HEADER, TEXT_ONLY_HEADER)
+        // 不支持视觉时，必须换掉「你能看到屏幕」的声明，否则模型会对着空气描述画面。
+        // 名字要跟当前设置一致，否则降级提示词会和主提示词自称不同，模型容易串。
+        val name = CopilotConfig.assistantName(context)
+        val system = if (sendImage) {
+            systemPrompt
+        } else {
+            systemPrompt.replace(visionHeader(name), textOnlyHeader(name))
+        }
 
         try {
             val client = LlmClientFactory.create(provider, context)
@@ -303,14 +309,19 @@ object CopilotVision {
 
     // ---------------------------------------------------------------- 提示词
 
-    /** 身份声明：让模型知道自己「看得见」屏幕 */
-    const val VISION_HEADER =
-        "你是宏月 AI 助手。你可以看到用户当前的手机屏幕截图。请结合屏幕内容回答用户的问题。" +
+    /**
+     * 身份声明：让模型知道自己「看得见」屏幕。
+     *
+     * [name] 是用户自定义的助手名（0.7.11 起可改），未设置时由
+     * [CopilotConfig.assistantName] 回落到默认值。
+     */
+    fun visionHeader(name: String): String =
+        "你是$name AI 助手。你可以看到用户当前的手机屏幕截图。请结合屏幕内容回答用户的问题。" +
             "如果用户问你\u201C屏幕里是什么\u201D或\u201C我现在在干嘛\u201D，请根据截图直接回答。"
 
-    /** 纯文本降级时替换掉 [VISION_HEADER]，防止模型对着空气描述画面 */
-    const val TEXT_ONLY_HEADER =
-        "你是宏月 AI 助手。本轮没有屏幕截图，你看不到屏幕内容；" +
+    /** 纯文本降级时替换掉 [visionHeader]，防止模型对着空气描述画面 */
+    fun textOnlyHeader(name: String): String =
+        "你是$name AI 助手。本轮没有屏幕截图，你看不到屏幕内容；" +
             "请不要假装看得见，也不要描述画面，只根据用户文字回答。"
 
     /** 模型不支持视觉时的用户提示 */
@@ -325,8 +336,12 @@ object CopilotVision {
      * 工具清单由 [com.nexus.agent.agent.tools.ToolRegistry.toJsonSchema] 生成，
      * 新增工具自动并入，不需要改这里。
      */
-    fun buildFullSystemPrompt(toolSchemaJson: String, foregroundApp: String?): String = buildString {
-        append(VISION_HEADER).append("\n\n")
+    fun buildFullSystemPrompt(
+        toolSchemaJson: String,
+        foregroundApp: String?,
+        assistantName: String = CopilotConfig.DEFAULT_ASSISTANT_NAME
+    ): String = buildString {
+        append(visionHeader(assistantName)).append("\n\n")
         append("当前前台应用：").append(foregroundApp ?: "未知").append("\n\n")
         append("你可调用的工具（JSON Schema）：\n")
         append(toolSchemaJson).append("\n\n")
@@ -349,9 +364,14 @@ object CopilotVision {
      *
      * 2B 模型扛不住完整 Schema，这里只给「工具名 + 一句话用途」，并反复强调只输出 JSON。
      */
-    fun buildLocalPrompt(toolNames: String, userText: String, foregroundApp: String?): String =
+    fun buildLocalPrompt(
+        toolNames: String,
+        userText: String,
+        foregroundApp: String?,
+        assistantName: String = CopilotConfig.DEFAULT_ASSISTANT_NAME
+    ): String =
         buildString {
-            append(VISION_HEADER).append("\n")
+            append(visionHeader(assistantName)).append("\n")
             append("当前前台应用：").append(foregroundApp ?: "未知").append("\n")
             append("可用工具：").append(toolNames).append("\n")
             append("只输出一个 JSON，不要解释，不要代码块。格式二选一：\n")
