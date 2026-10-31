@@ -16,8 +16,8 @@ android {
         applicationId = "com.nexus.agent"
         minSdk = 24
         targetSdk = 36
-        versionCode = 59
-        versionName = "0.7.10"
+        versionCode = 60
+        versionName = "0.7.11"
 
         ndk {
             abiFilters += "arm64-v8a"
