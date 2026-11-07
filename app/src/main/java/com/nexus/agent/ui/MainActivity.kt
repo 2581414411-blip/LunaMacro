@@ -887,7 +887,7 @@ fun NexusHome(
                     experimentalUpdate = experimentalUpdate,
                     onInstallUpdate = onInstallUpdate
                 )
-                2 -> PersonaTab()
+                2 -> PersonaTab(onOpenSettings = { selectedTab = 1 })
                 3 -> PluginTab()
             }
         }
