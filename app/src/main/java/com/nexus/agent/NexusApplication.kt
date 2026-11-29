@@ -149,13 +149,28 @@ class NexusApplication : Application(), Configuration.Provider {
         runCatching { ScheduleScheduler.rescheduleAll(this) }
             .onFailure { Log.w(TAG, "reschedule scheduled tasks failed", it) }
 
-        // 0.9.2 批次二：生命脉搏。幂等（KEEP），开关关着时这里会顺手取消已有任务。
-        runCatching { com.nexus.agent.persona.HeartbeatScheduler.schedule(this) }
-            .onFailure { Log.w(TAG, "心跳排程失败", it) }
+        // 0.9.35：对话板块被隔离期间，这两条「她主动产出」的定时任务一起停。
+        //
+        // 它们跟界面是否可见无关：照常判、照常写消息、照常发通知——而通知对应的
+        // tab 已经不在了。留着就是每半小时白跑一次模型，外加一条点了没反应的通知。
+        //
+        // 只 cancel，不动用户偏好：以后把 UiFeatureFlags.CHAT_TAB 打开，
+        // 用户原本的开关状态还在，schedule() 会把任务重新排上。
+        if (com.nexus.agent.ui.UiFeatureFlags.CHAT_TAB) {
+            // 0.9.2 批次二：生命脉搏。幂等（KEEP），开关关着时这里会顺手取消已有任务。
+            runCatching { com.nexus.agent.persona.HeartbeatScheduler.schedule(this) }
+                .onFailure { Log.w(TAG, "心跳排程失败", it) }
 
-        // 0.9.6：心智引擎。每两小时让她一个人想一件事（闲着的时候才有素材）
-        runCatching { com.nexus.agent.persona.InnerMonologueEngine.schedule(this) }
-            .onFailure { Log.w(TAG, "心智引擎排程失败", it) }
+            // 0.9.6：心智引擎。每两小时让她一个人想一件事（闲着的时候才有素材）
+            runCatching { com.nexus.agent.persona.InnerMonologueEngine.schedule(this) }
+                .onFailure { Log.w(TAG, "心智引擎排程失败", it) }
+        } else {
+            runCatching { com.nexus.agent.persona.HeartbeatScheduler.cancel(this) }
+                .onFailure { Log.w(TAG, "心跳取消失败", it) }
+            runCatching { com.nexus.agent.persona.InnerMonologueEngine.cancel(this) }
+                .onFailure { Log.w(TAG, "心智引擎取消失败", it) }
+            Log.i(TAG, "对话板块已隔离：心跳与心智引擎不再排程")
+        }
 
         // 初始化 Shizuku：注册 Binder 生命周期监听
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)

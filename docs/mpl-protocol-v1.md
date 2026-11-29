@@ -5,7 +5,7 @@
 > 冻结范围：**信封 + 错误码语义 + 鉴权约定 + health/event 字段**。动作取值清单不冻结（靠 `health.actions` 协商）。
 > 变更规则：任何字段改名 / 语义变化 → `v: 2`；纯新增字段 → 留 v1，双方必须忽略未知字段。
 > 校验方式：本文件在两个仓库中逐字节相同，各 README 记 `sha256`。不一致即表示有一方未同步。
-> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v` 仍为 `1`。
+> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v1.2`（2026-11-29）落地 `changed` 三态、settle 常量、`NEED_HUMAN`、`cancel`，见 §5.3 / §5.7 / §6.1。两版 `v` 均为 `1`（都是加法）。
 
 ---
 
@@ -165,10 +165,14 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 |---|---|---|---|---|
 | `read_screen` | `{maxChars?: 2000}` | safe | 3000 / 5000 | 0.9.31 |
 | `open_app` | `{appName}` | safe | 20000 / 30000 | 0.9.31 |
-| `click_text` | `{text, index?: 0}` | caution | 5000 / 8000 | v1.2 待定 |
-| `input_text` | `{text, target?}` | caution | 8000 / 12000 | v1.2 待定 |
-| `run_macro` | `{macroId}` | caution | 60000 / 120000 | v1.2 待定 |
-| `list_macros` | `{}` | safe | 3000 / 5000 | v1.2 待定 |
+| `click_text` | `{text, index?: 0}` | caution | 8000 / 12000 | 0.9.35 |
+| `cancel` | `{}` | safe | 2000 / 5000 | 0.9.35 |
+| `input_text` | `{text, target?}` | caution | 8000 / 12000 | 待定 |
+| `run_macro` | `{macroId}` | caution | 60000 / 120000 | 待定 |
+| `list_macros` | `{}` | safe | 3000 / 5000 | 待定 |
+
+> `click_text` 的默认超时从 5000 提到 8000：v1.2 起它自带 settle（上限 800ms）+ 前后两次读树。
+> 5 秒在慢机器上会把「已经点下去了、正在等界面稳定」判成 `TIMEOUT`，而客户端拿到 `TIMEOUT` 会当没做成 —— 又是一次重复点击。
 
 ### 5.1 `read_screen`
 
@@ -190,6 +194,45 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 
 只按文字/描述匹配控件，**绝不退回坐标兜底**。找不到即 `TARGET_NOT_FOUND`。
 
+成功响应多两个字段：
+
+```json
+{ "text": "发送", "index": 0, "matched": 2, "changed": true, "waitedMs": 340 }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `matched` | 匹配到的控件数（`index` 在这批里选） |
+| `changed` | **三态** `true` / `false` / `null` |
+| `waitedMs` | 实际等了多久才取第二次指纹 |
+
+`changed` 的三种值**必须区别对待**：
+
+| 值 | 含义 | 客户端该做什么 |
+|---|---|---|
+| `true` | 界面变了 | 继续下一步 |
+| `false` | 前后指纹相同（两边都算得出来） | 进重试阶梯 |
+| `null` | **算不出来**（界面读不到 / 跨档） | 只能再观察一次，**禁止进重试阶梯** |
+
+`null` 存在的理由：把「不知道」报成 `false`，客户端会换方式再点一次 —— 对「发送」按钮就是重复发消息。
+
+**settle 时序**（常量 `settleQuietMs=120` / `settleMaxMs=800`，两边共用）：
+
+```
+取 fp_before，同时记下事件序号 seq0
+发出点击
+循环：出现第一条 seq > seq0 的内容变化事件 → 再静默 120ms → 取 fp_after
+      到 800ms 还没静默 → 取 fp_after（不等了）
+changed = 包名变了 ? true
+        : (fp_before 或 fp_after 为空) ? null
+        : (两档不同) ? null
+        : (fp_before != fp_after)
+```
+
+800ms 是**主路径不是保险**：游戏 / SurfaceView / FLAG_SECURE 一个事件都不产生，这类界面每次都等满。
+
+停在系统页面（授权弹窗 / 安装确认 / 设置 / 锁屏）时不点，回 `NEED_HUMAN`（`reason:"system_ui"`）。
+
 ### 5.4 `input_text`
 
 `target` 为输入框提示文字/描述，省略则取当前焦点框或页面唯一输入框。语义为**替换**而非追加。
@@ -210,6 +253,18 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 ```
 
 `coordinateSteps` 供 MPL 在确认弹窗中提示「这个动作里有 N 步是按坐标点的，可能点错」。
+
+### 5.7 `cancel`
+
+让正在跑的东西停下来：正在执行的对话任务、正在回放的宏。
+
+```json
+{ "engine": true, "macro": false, "interrupted": true }
+```
+
+- **幂等**：本来就没在忙时回 `interrupted:false`，**不报错**。对方超时补发一次时，确实没东西可停了，那不是故障。
+- **不受忙闸限制**，也不受自动化总闸限制 —— 它是「停」按钮，拦住它只会让错误继续跑。
+- 不记入任何记忆。
 
 ---
 
@@ -240,10 +295,11 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 ```
 
 - 业务错误**一律 HTTP 200 + `ok:false`**（HTTP 4xx/5xx 只用于传输层：401 鉴权失败）。
-- `error` 字段：`code` 必填；`message` 人类可读（仅日志/调试，不作为判断依据）；`step` 仅 `STOPPED_AT_STEP`；`retryAfterMs` 仅 `BUSY`；`reason` 仅 `PERMISSION_DENIED`（取值 `locked` / `no_accessibility` / `no_shizuku`）。
+- `error` 字段：`code` 必填；`message` 人类可读（仅日志/调试，不作为判断依据）；`step` 仅 `STOPPED_AT_STEP`；`retryAfterMs` 仅 `BUSY`；`reason` 用于 `PERMISSION_DENIED`（`locked` / `no_accessibility` / `no_shizuku` / `inject_failed`）与 `NEED_HUMAN`（`system_ui`）。
+- `data` **只在 `NEED_HUMAN` 时有内容**（`{"stuckAt":"…"}`），其余错误一律 `null`：`code` 是唯一权威，多一个来源就会出现两处打架。
 - `warnings` 取值：`forced_stop_on_fail` / `contains_coordinate_steps` / `text_truncated` / `redacted`。
 
-### 6.1 错误码（12 个）
+### 6.1 错误码（13 个）
 
 | code | 触发 | 客户端该做什么 |
 |---|---|---|
@@ -259,6 +315,10 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 | `PERMISSION_DENIED` | 无障碍未绑定 / 需要 Shizuku 而无 / 锁屏 | 按 `reason` 给不同文案 |
 | `UNKNOWN_RESULT` | 上次执行中宏月进程被杀 | **不重试**，让用户看一眼 |
 | `CANCELLED` | 用户在本机主动中断（宏月侧「中断」按钮） | **不重试、不道歉**，说「好，停了」 |
+| `NEED_HUMAN` | 停在系统页面（授权 / 安装 / 设置 / 锁屏），这一步不该由代做 | **不重试**，把 `data.stuckAt` 原样转告用户，等他自己弄完再发新 `id` |
+
+`NEED_HUMAN` 是该 `id` 的**终态**（账本记 `done`）：用户接手后由客户端发起**新的** `id`。
+不做 `resumeToken` —— 引入「暂停 / 续跑」会多出第三个账本状态，重发同一个 `id` 到底是接着跑还是重跑就说不清了。
 
 ### 6.2 `BUSY` 与「无响应」是两回事
 
@@ -306,7 +366,7 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 {
   "v": 1,
   "app": "LunaMacro",
-  "version": "0.9.31",
+  "version": "0.9.35",
   "port": 18080,
   "ts": 1795300000000,
   "ready": true,
@@ -317,7 +377,7 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
   "foreground": "com.tencent.mm",
   "sensitiveUi": false,
   "busy": false,
-  "actions": ["read_screen", "open_app"],
+  "actions": ["read_screen", "open_app", "click_text", "cancel"],
   "limits": { "defaultTimeoutMs": 15000, "maxTimeoutMs": 120000 }
 }
 ```
@@ -400,3 +460,4 @@ screenshot      —— 屏幕内容不交给外部 App（v2 若确有必要，�
 | 2026-11-22 | v1 | 冻结。相对最初草案：删 `screenshot`；`open_app` 参数 `{app\|packageName}` → `{appName}`；health 拆 `ping`；事件补 `id`/`code`；新增 `UNKNOWN_RESULT` / `CANCELLED` / `keyguard` / `warnings`；明确 CORS 禁令与两段式幂等 |
 | 2026-11-22 | v1.1 | 新增可选字段 `sentAt`（§4.1）：服务端按年龄拒执行陈旧请求，消灭「冻结期间积压的点击在解冻时集中执行」。`v` 仍为 `1`，旧客户端不带该字段则按新鲜处理。`BUSY` 改为以 `retryAfterMs` 为准。新增 §6.2 区分 `BUSY` 与「无响应」。**本行变更使 sha256 换新，双方需重新记录** |
 | 2026-11-28 | v1.1（措辞） | §5 动作表「引入版本」列：`click_text` / `input_text` / `run_macro` / `list_macros` 由 `0.9.32` 改为 `v1.2 待定`（这四个动作 0.9.33 仍未实现，原标注会让客户端以为"版本太旧"）。同时把「`health.actions` 是能力声明」强化为「唯一能力来源，表格不构成能力承诺」。**纯措辞，`v` 与字段语义均未变**，但字节变了，sha256 需两边重新对齐 |
+| 2026-11-29 | v1.2 | 落地两方四轮对齐的结果：① `changed` 定为**三态**，`null` = 算不出来且禁止进重试（§5.3）；② settle 常量 `120` / `800` 写进正文，时序图定死，并点明「上限是主路径不是保险」；③ 新增错误码 `NEED_HUMAN`（13 个），人话走 `data.stuckAt`，其余错误的 `data` 一律 `null`；④ `click_text` 默认超时 5000 → 8000；⑤ 新增动作 `cancel`（§5.7），幂等且不受忙闸约束；⑥ `reason` 增加 `inject_failed` / `system_ui`。**`v` 仍为 `1`**：新增枚举与字段都是加法，旧客户端按「不认识的 code = 不重试」处理即可 |

@@ -92,7 +92,7 @@ class MplProtocolTest {
     @Test
     fun `客户端要太多按上限夹`() {
         assertEquals(5_000L, MplProtocol.clampTimeout("read_screen", 999_999))
-        assertEquals(8_000L, MplProtocol.clampTimeout("click_text", 60_000))
+        assertEquals(12_000L, MplProtocol.clampTimeout("click_text", 60_000))
         assertEquals(120_000L, MplProtocol.clampTimeout("run_macro", 10 * 60_000))
     }
 
@@ -111,23 +111,30 @@ class MplProtocolTest {
     // ---------------------------------------------------------------- 动作清单
 
     @Test
-    fun `本版本只上报两个只读动作`() {
-        assertEquals(listOf("read_screen", "open_app"), MplProtocol.actions())
+    fun `本版本上报四个动作，没做的三个不谎报`() {
+        assertEquals(listOf("read_screen", "open_app", "click_text", "cancel"), MplProtocol.actions())
         assertTrue(MplProtocol.isSupported("read_screen"))
         assertTrue(MplProtocol.isSupported("open_app"))
-        assertFalse(MplProtocol.isSupported("click_text"))
+        assertTrue(MplProtocol.isSupported("click_text"))
+        assertTrue(MplProtocol.isSupported("cancel"))
+        // 这三个还没实现：谎报会让客户端调出 UNKNOWN_ACTION，还会被误读成版本旧
+        assertFalse(MplProtocol.isSupported("input_text"))
+        assertFalse(MplProtocol.isSupported("run_macro"))
+        assertFalse(MplProtocol.isSupported("list_macros"))
     }
 
     @Test
-    fun `六个动作的规格与协议表格一致`() {
+    fun `七个动作的规格与协议表格一致`() {
         val map = MplProtocol.SPECS.associateBy { it.name }
-        assertEquals(6, map.size)
+        assertEquals(7, map.size)
         assertEquals(3_000L to 5_000L, map["read_screen"]!!.defaultMs to map["read_screen"]!!.maxMs)
         assertEquals(20_000L to 30_000L, map["open_app"]!!.defaultMs to map["open_app"]!!.maxMs)
-        assertEquals(5_000L to 8_000L, map["click_text"]!!.defaultMs to map["click_text"]!!.maxMs)
+        // 8s 而不是 5s：自带 settle 上限 800ms + 两次读树，5s 会把「点完了在等稳定」判成超时
+        assertEquals(8_000L to 12_000L, map["click_text"]!!.defaultMs to map["click_text"]!!.maxMs)
         assertEquals(8_000L to 12_000L, map["input_text"]!!.defaultMs to map["input_text"]!!.maxMs)
         assertEquals(60_000L to 120_000L, map["run_macro"]!!.defaultMs to map["run_macro"]!!.maxMs)
         assertEquals(3_000L to 5_000L, map["list_macros"]!!.defaultMs to map["list_macros"]!!.maxMs)
+        assertEquals(2_000L to 5_000L, map["cancel"]!!.defaultMs to map["cancel"]!!.maxMs)
     }
 
     @Test
@@ -177,17 +184,43 @@ class MplProtocolTest {
     }
 
     @Test
-    fun `错误码恰好 12 个且互不相同`() {
+    fun `错误码十三个且互不相同`() {
         val codes = listOf(
             MplProtocol.Code.UNSUPPORTED_VERSION, MplProtocol.Code.UNKNOWN_ACTION,
             MplProtocol.Code.FORBIDDEN, MplProtocol.Code.NEEDS_CONFIRM,
             MplProtocol.Code.APP_NOT_FOUND, MplProtocol.Code.TARGET_NOT_FOUND,
             MplProtocol.Code.STOPPED_AT_STEP, MplProtocol.Code.TIMEOUT,
             MplProtocol.Code.BUSY, MplProtocol.Code.PERMISSION_DENIED,
-            MplProtocol.Code.UNKNOWN_RESULT, MplProtocol.Code.CANCELLED
+            MplProtocol.Code.UNKNOWN_RESULT, MplProtocol.Code.CANCELLED,
+            MplProtocol.Code.NEED_HUMAN
         )
-        assertEquals(12, codes.size)
-        assertEquals(12, codes.toSet().size)
+        assertEquals(13, codes.size)
+        assertEquals(13, codes.toSet().size)
+    }
+
+    @Test
+    fun `NEED_HUMAN 的人话走 data_stuckAt，不是 error_message`() {
+        val o = JSONObject(
+            MplProtocol.errJson(
+                "id3", 5, MplProtocol.Code.NEED_HUMAN,
+                "屏幕上是一个系统页面，这一步需要你自己点",   // 给日志
+                reason = "系统页面",
+                data = JSONObject().put("stuckAt", "屏幕上是一个系统页面，这一步需要你自己点")
+            )
+        )
+        assertFalse(o.getBoolean("ok"))
+        assertEquals(MplProtocol.Code.NEED_HUMAN, o.getJSONObject("error").getString("code"))
+        // 协议 v1.2：code 是唯一权威，人话单独一个字段
+        assertEquals(
+            "屏幕上是一个系统页面，这一步需要你自己点",
+            o.getJSONObject("data").getString("stuckAt")
+        )
+    }
+
+    @Test
+    fun `其他错误码的 data 仍然是 null`() {
+        val o = JSONObject(MplProtocol.errJson("id4", 5, MplProtocol.Code.FORBIDDEN, "不许"))
+        assertTrue("data 不该有内容，否则客户端要在两个来源里挑", o.isNull("data"))
     }
 
     @Test

@@ -1,8 +1,14 @@
 package com.nexus.agent.bridge
 
 import android.content.Context
+import android.util.Log
 import com.nexus.agent.accessibility.NexusAccessibilityService
+import com.nexus.agent.accessibility.UiTreeParser
 import com.nexus.agent.agent.tools.OpenAppTool
+import com.nexus.agent.agent.tools.ToolSupport
+import com.nexus.agent.copilot.CopilotEngine
+import com.nexus.agent.macro.MacroPlayer
+import com.nexus.agent.memory.ScreenFingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -10,11 +16,13 @@ import org.json.JSONObject
 /**
  * 动作执行器（协议 §5）。
  *
- * ## 0.9.31 只开两个只读动作
+ * ## 开放的动作
  *
- * `read_screen` / `open_app`。会点会输的三个（`click_text` / `input_text` / `run_macro`）
- * 留到 0.9.32 —— 理由不是难写，是**先验证四条腿**：鉴权、幂等、风控、忙闸。
- * 这四条在只读动作上就能压出全部边界，而它们出错的代价远小于"点错一次"。
+ * | 版本 | 动作 |
+ * |---|---|
+ * | 0.9.31 | `read_screen` / `open_app`（先把鉴权、幂等、风控、忙闸四条腿压出来） |
+ * | 0.9.35 | `+ click_text`（带 settle 与 `changed` 三态）、`+ cancel` |
+ * | 后面 | `input_text` / `run_macro` / `list_macros` |
  *
  * ## 为什么动作都走 Executor 的那套判定，而不是自己判一遍
  *
@@ -24,12 +32,16 @@ import org.json.JSONObject
  */
 object MplActionRouter {
 
+    private const val TAG = "MplAction"
+
     /** 动作正常结果：data + 可选 warnings */
     data class Outcome(val data: JSONObject, val warnings: List<String> = emptyList())
 
     suspend fun execute(ctx: Context, req: MplProtocol.Request): Outcome = when (req.action) {
         "read_screen" -> readScreen(ctx, req)
         "open_app" -> openApp(ctx, req)
+        "click_text" -> clickText(ctx, req)
+        "cancel" -> cancel()
         else -> throw MplSafety.Denied(
             MplProtocol.Code.UNKNOWN_ACTION,
             "本版本不开放动作「${req.action}」"
@@ -108,5 +120,135 @@ object MplActionRouter {
                 "打开失败：$text"
             )
         }
+    }
+
+    // ---------------------------------------------------------------- click_text
+
+    /**
+     * 按文本点一下（0.9.35）。
+     *
+     * ## `changed` 三态是这一版的全部重点
+     *
+     * 客户端拿到 `false` 会按协议进重试阶梯（换个参数、换个方式再点一次），
+     * 拿到 `null` 只能再观察。把"算不出来"报成 `false`，就是给「发送」按钮
+     * 安排第二次点击 —— 重复发消息。所以宁可报 null。
+     */
+    private suspend fun clickText(ctx: Context, req: MplProtocol.Request): Outcome {
+        val target = req.args["text"]?.toString()?.trim().orEmpty()
+        if (target.isEmpty()) {
+            throw MplSafety.Denied(MplProtocol.Code.TARGET_NOT_FOUND, "缺少 text 参数")
+        }
+        val index = (req.args["index"] as? Number)?.toInt() ?: 0
+
+        if (NexusAccessibilityService.getInstance() == null) {
+            throw MplSafety.permissionDenied("no_accessibility", "无障碍服务没开，我点不了")
+        }
+
+        val fgBefore = NexusAccessibilityService.currentForegroundPackage()
+
+        // 系统页面（授权 / 安装 / 设置 / 锁屏）不替你点：这一步轮不到我。
+        // 用 NEED_HUMAN 而不是 FORBIDDEN —— 前者是「等你自己来」，后者是「这事不许做」，
+        // 客户端对两者的文案和后续完全不同。
+        MplSafety.requiresHuman(ctx, fgBefore)?.let { why ->
+            throw MplSafety.Denied(
+                MplProtocol.Code.NEED_HUMAN,
+                why,
+                reason = "system_ui",
+                stuckAt = why
+            )
+        }
+
+        val fpBefore = fingerprint()
+
+        val matches = withContext(Dispatchers.IO) {
+            ToolSupport.findNodes { node ->
+                val t = node.text?.toString().orEmpty()
+                val d = node.contentDescription?.toString().orEmpty()
+                t.contains(target, ignoreCase = true) || d.contains(target, ignoreCase = true)
+            }
+        }
+        if (matches.isEmpty()) {
+            throw MplSafety.Denied(
+                MplProtocol.Code.TARGET_NOT_FOUND,
+                "当前界面上没找到包含「$target」的控件"
+            )
+        }
+        if (index < 0 || index >= matches.size) {
+            throw MplSafety.Denied(
+                MplProtocol.Code.TARGET_NOT_FOUND,
+                "找到 ${matches.size} 个匹配，index=$index 越界（有效 0..${matches.size - 1}）"
+            )
+        }
+
+        val found = matches[index]
+        // 序号必须在**点击之前**取：点完再取，中间那几百毫秒里的事件会被当成"新事件"，
+        // 于是 settle 立刻判定已经静默 —— 等于没等。
+        val seq0 = NexusAccessibilityService.eventSeq()
+        val ok = withContext(Dispatchers.IO) { ToolSupport.injectTap(found.centerX, found.centerY) }
+        if (!ok) {
+            // 一下都没点出去：可以安全重试，所以不是 UNKNOWN_RESULT
+            throw MplSafety.permissionDenied(
+                "inject_failed",
+                "点击没能注入（Shizuku 与无障碍都不回话），屏幕上什么都没发生"
+            )
+        }
+
+        val waited = MplSettle.waitForSettle(seq0)
+        val fgAfter = NexusAccessibilityService.currentForegroundPackage()
+        val fpAfter = fingerprint()
+        val changed = MplSettle.judge(fgBefore, fgAfter, fpBefore, fpAfter)
+
+        Log.i(
+            TAG,
+            "click_text「$target」#$index → (${found.centerX.toInt()},${found.centerY.toInt()}) " +
+                "changed=${changed ?: "null"} waited=${waited}ms，命中 ${matches.size} 个"
+        )
+
+        return Outcome(
+            JSONObject().apply {
+                put("text", found.text.ifBlank { target })
+                put("index", index)
+                put("matched", matches.size)
+                // 三态：JSONObject.put(key, null) 会把这个键**删掉**，必须显式写 NULL
+                if (changed == null) put("changed", JSONObject.NULL) else put("changed", changed)
+                put("waitedMs", waited)
+            }
+        )
+    }
+
+    /** 当前界面指纹。读不到返回空串 —— 表示"算不出来"，不是"没有界面" */
+    private fun fingerprint(): String {
+        val ui = runCatching {
+            UiTreeParser.parse(NexusAccessibilityService.getInstance()?.getRootNode())
+        }.getOrDefault("[]")
+        return ScreenFingerprint.of(NexusAccessibilityService.currentForegroundPackage(), ui)
+    }
+
+    // ---------------------------------------------------------------- cancel
+
+    /**
+     * 让正在跑的东西停下来。
+     *
+     * 幂等：本来就没在忙时回 `interrupted:false`，**不报错** ——
+     * 对方可能因为超时补发一次 cancel，那时确实没东西可停，那不是故障。
+     */
+    private fun cancel(): Outcome {
+        val engine = runCatching { CopilotEngine.interrupt() }.getOrDefault(false)
+        val macro = runCatching {
+            if (MacroPlayer.isPlaying) {
+                MacroPlayer.stop()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        Log.i(TAG, "cancel：engine=$engine macro=$macro")
+        return Outcome(
+            JSONObject().apply {
+                put("engine", engine)
+                put("macro", macro)
+                put("interrupted", engine || macro)
+            }
+        )
     }
 }

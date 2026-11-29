@@ -61,7 +61,13 @@ object MplProtocol {
     const val SETTLE_QUIET_MS = 120L
     const val SETTLE_MAX_MS = 800L
 
-    /** 12 个错误码（协议 §6.1，一个都不能少、不能多到客户端不认识） */
+    /**
+     * 错误码（协议 §6.1）。
+     *
+     * 0.9.35 起 13 个：新增 [Code.NEED_HUMAN]（v1.2 对齐时定的）。
+     * 客户端必须按 code 字符串分支，**不认识的一律当"不要重试"处理** ——
+     * 多一个码最多是不知道该怎么办，少一个码会被当成"再点一次"。
+     */
     object Code {
         const val UNSUPPORTED_VERSION = "UNSUPPORTED_VERSION"
         const val UNKNOWN_ACTION = "UNKNOWN_ACTION"
@@ -75,6 +81,14 @@ object MplProtocol {
         const val PERMISSION_DENIED = "PERMISSION_DENIED"
         const val UNKNOWN_RESULT = "UNKNOWN_RESULT"
         const val CANCELLED = "CANCELLED"
+
+        /**
+         * 需要人接手（协议 v1.2）。
+         *
+         * 与 FORBIDDEN / TIMEOUT / UNKNOWN_RESULT / CANCELLED 一组：**客户端不重试**。
+         * 人话放 `data.stuckAt`，不是 `message` —— message 给日志，stuckAt 给用户念。
+         */
+        const val NEED_HUMAN = "NEED_HUMAN"
     }
 
     /**
@@ -89,26 +103,32 @@ object MplProtocol {
         val readOnly: Boolean
     )
 
-    /** 六个动作的规格。协议 §5 那张表就是它 */
+    /** 动作规格。协议 §5 那张表就是它 */
     val SPECS: List<ActionSpec> = listOf(
         ActionSpec("read_screen", 3_000, 5_000, readOnly = true),
         ActionSpec("open_app", 20_000, 30_000, readOnly = true),
         ActionSpec("list_macros", 3_000, 5_000, readOnly = true),
-        ActionSpec("click_text", 5_000, 8_000, readOnly = false),
+        // 5s 不够了：0.9.35 起 click_text 自带 settle（上限 800ms）+ 两次读树，
+        // 慢机器上 5s 会把「点完了，还在等界面稳定」判成超时 —— 而它其实已经点下去了，
+        // 客户端拿 TIMEOUT 会当没做成，再点一次。
+        ActionSpec("click_text", 8_000, 12_000, readOnly = false),
         ActionSpec("input_text", 8_000, 12_000, readOnly = false),
-        ActionSpec("run_macro", 60_000, 120_000, readOnly = false)
+        ActionSpec("run_macro", 60_000, 120_000, readOnly = false),
+        // cancel 不碰界面，只让正在跑的事情停下来。3s 是给「等它真停」留的
+        ActionSpec("cancel", 2_000, 5_000, readOnly = false)
     )
 
     /**
      * 本版本真正开放的动作。
      *
-     * 0.9.31 只开两个只读的 —— 先把鉴权、幂等、风控、忙闸四条腿验证完，
-     * 再放开会点会输的那三个。协议允许「只上报一部分」，客户端按 `health.actions` 协商。
+     * 0.9.31 只开两个只读的；0.9.35 加上 `click_text` 与 `cancel`。
+     * `input_text` / `run_macro` / `list_macros` 还没做 —— **协议允许只上报一部分**，
+     * 客户端必须按 `health.actions` 协商，别照文档表格调（会拿 UNKNOWN_ACTION）。
      */
-    val ACTIONS_READONLY: List<String> = listOf("read_screen", "open_app")
+    val ACTIONS: List<String> = listOf("read_screen", "open_app", "click_text", "cancel")
 
-    /** 上报给客户端的动作清单（0.9.32 会追加 4 个，不需要改协议版本） */
-    fun actions(): List<String> = ACTIONS_READONLY
+    /** 上报给客户端的动作清单 */
+    fun actions(): List<String> = ACTIONS
 
     fun specOf(action: String): ActionSpec? =
         SPECS.firstOrNull { it.name == action.lowercase().trim() }
@@ -224,6 +244,12 @@ object MplProtocol {
         put("error", JSONObject.NULL)
     }.toString()
 
+    /**
+     * 错误响应。
+     *
+     * @param data 只有 `NEED_HUMAN` 会带 —— 里面是 `{"stuckAt": "人话"}`。
+     *             其余错误 code 是唯一权威，data 保持 null，免得出现「两个来源打架」。
+     */
     fun errJson(
         id: String,
         elapsedMs: Long,
@@ -232,13 +258,14 @@ object MplProtocol {
         step: Int? = null,
         retryAfterMs: Long? = null,
         reason: String? = null,
-        warnings: List<String> = emptyList()
+        warnings: List<String> = emptyList(),
+        data: JSONObject? = null
     ): String = JSONObject().apply {
         put("v", VERSION)
         put("id", id)
         put("ok", false)
         put("elapsedMs", elapsedMs)
-        put("data", JSONObject.NULL)
+        put("data", data ?: JSONObject.NULL)
         put("warnings", org.json.JSONArray().also { arr -> warnings.forEach { arr.put(it) } })
         put(
             "error",

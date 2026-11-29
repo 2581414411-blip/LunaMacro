@@ -414,6 +414,9 @@ object MplServer {
                 val result = execute(ctx, req)
                 // BUSY / NEEDS_CONFIRM 不能记账：对手要按同一个 id 重试，
                 // 记成 done 之后重试只会拿到同一份错误，永远做不成。
+                //
+                // NEED_HUMAN 反过来，**必须记成 done**：它是这个 id 的终态，
+                // 用户接手后由客户端发新的 id。不记的话，重发同一个 id 会真的再执行一次。
                 if (result.code == MplProtocol.Code.BUSY || result.code == MplProtocol.Code.NEEDS_CONFIRM) {
                     ledger.forget(req.id)
                 } else {
@@ -480,7 +483,10 @@ object MplServer {
             Exec(
                 MplProtocol.errJson(
                     req.id, System.currentTimeMillis() - start, e.code, e.message,
-                    retryAfterMs = e.retryAfterMs, reason = e.reason
+                    retryAfterMs = e.retryAfterMs, reason = e.reason,
+                    // NEED_HUMAN 的人话走 data.stuckAt（协议 v1.2）：error.code 是唯一权威，
+                    // 再往 error.message 里塞一句给人看的话，客户端就要在两个来源里挑
+                    data = e.stuckAt?.let { JSONObject().put("stuckAt", it) }
                 ),
                 e.code
             )
@@ -521,6 +527,8 @@ object MplServer {
      * （那时候 `click_text("设置")` 会点在宏月的设置页上，而不是他以为的那个应用）。
      */
     private fun busyReason(ctx: Context, action: String): String? {
+        // cancel 是「停」按钮，忙的时候最需要它。放在所有闸之前
+        if (action == "cancel") return null
         if (MplProtocol.isReadOnly(action)) {
             // 只有 open_app 算"会改变前台"，但它不碰界面内容，仍放行
             return null

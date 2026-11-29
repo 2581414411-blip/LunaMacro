@@ -73,9 +73,10 @@ internal fun MplSection(context: Context) {
     Text("MPL 桥", style = MaterialTheme.typography.titleMedium)
     Spacer(Modifier.height(4.dp))
     Text(
-        "让同一台手机上的 MPL 把「手」交给宏月：她读屏、开应用，都由宏月执行。" +
+        "让同一台手机上的 MPL 把「手」交给宏月：她读屏、开应用、按文字点一下，都由宏月执行。" +
             "只监听 127.0.0.1，局域网上的设备连不上；配对码只认请求头，不走网址。" +
-            "这一版只开两个只读动作（读屏、打开应用），会点的动作还没放开。",
+            "这一版开了读屏、打开应用、点击、叫停四个动作；会输入文字的动作还没放开。" +
+            "停在授权弹窗、安装确认、系统设置或锁屏时不会替你点，会回「需要你自己来」。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         lineHeight = 17.sp

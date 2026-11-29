@@ -778,6 +778,16 @@ object TaskHistory {
     }
 }
 
+// 底部导航的 tab **身份**（0.9.35）。
+//
+// 取值固定，跟「现在显示几个」无关。以前是拿列表下标当身份，
+// 结果是删掉一个 tab 之后所有 when 分支整体错位——点「设置」进「对话」，
+// 而且错得没有日志，看起来只是「界面串了」。
+private const val TAB_HOME = 0
+private const val TAB_SETTINGS = 1
+private const val TAB_CHAT = 2
+private const val TAB_PLUGIN = 3
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun NexusHome(
@@ -804,7 +814,17 @@ fun NexusHome(
     openPersona: Boolean = false,
     onOpenPersonaConsumed: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
+    // 0.9.35：导航项按开关组装。对话 / 插件先隔离，代码留着，打开常量就回来。
+    val tabs = remember {
+        buildList {
+            add(Triple(TAB_HOME, "🏠", "首页"))
+            add(Triple(TAB_SETTINGS, "⚙️", "设置"))
+            if (UiFeatureFlags.CHAT_TAB) add(Triple(TAB_CHAT, "🛸", "对话"))
+            if (UiFeatureFlags.PLUGIN_TAB) add(Triple(TAB_PLUGIN, "🧩", "插件"))
+        }
+    }
+
+    var selectedTab by remember { mutableStateOf(TAB_HOME) }
 
     /** 任务记录/审计全屏页（原「任务」Tab 的内容，收进设置里按需打开） */
     var archiveOpen by remember { mutableStateOf(false) }
@@ -824,14 +844,16 @@ fun NexusHome(
     LaunchedEffect(openPersona) {
         if (openPersona) {
             archiveOpen = false
-            selectedTab = 2
+            // 对话被隔离时不能往一个不存在的 tab 上落：那等于「点了通知没反应」。
+            // 落首页，至少用户能看到 App 起来了。
+            selectedTab = if (UiFeatureFlags.CHAT_TAB) TAB_CHAT else TAB_HOME
             onOpenPersonaConsumed()
         }
     }
 
     // 停留在对话页时收到新消息不该累积红点（用户正看着）
     LaunchedEffect(selectedTab, unread) {
-        if (selectedTab == 2 && unread > 0) {
+        if (UiFeatureFlags.CHAT_TAB && selectedTab == TAB_CHAT && unread > 0) {
             CopilotConfig.clearUnread(appCtx)
             // 通知里堆的几句也都看过了，下次从新的一句开始堆，
             // 否则下次只弹一条却带着几天前的老话
@@ -851,18 +873,20 @@ fun NexusHome(
             // 输入框正好贴在键盘上沿。
             if (!WindowInsets.isImeVisible) {
                 LunaNavigationBar(
-                    selectedIndex = selectedTab,
-                    tabs = listOf(
-                        "🏠" to "首页",
-                        "⚙️" to "设置",
-                        "🛸" to "对话",
-                        "🧩" to "插件"
-                    ),
+                    // 指针按「身份」算，不按存下来的数字算：tabs 是可增减的
+                    selectedIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0),
+                    tabs = tabs.map { it.second to it.third },
                     onSelect = { idx ->
                         archiveOpen = false
-                        selectedTab = idx
+                        tabs.getOrNull(idx)?.let { selectedTab = it.first }
                     },
-                    badgeTabs = if (unread > 0) setOf(2) else emptySet()
+                    // 红点挂在「对话」真实所在的下标上；tab 被隔离时这里是空集，
+                    // 不会留下一个永远清不掉的红点
+                    badgeTabs = if (unread > 0) {
+                        tabs.indices.filter { tabs[it].first == TAB_CHAT }.toSet()
+                    } else {
+                        emptySet()
+                    }
                 )
             }
         }
@@ -887,7 +911,7 @@ fun NexusHome(
                 return@Column
             }
             when (selectedTab) {
-                0 -> HomeTab(
+                TAB_HOME -> HomeTab(
                     onPermissionStatus = onPermissionStatus,
                     onToggleWakeWord = onToggleWakeWord,
                     onRecordPermissionStatus = onRecordPermissionStatus,
@@ -900,7 +924,7 @@ fun NexusHome(
                     onVoiceInput = onVoiceInput,
                     onOpenArchive = { archiveOpen = true }
                 )
-                1 -> SettingsTab(
+                TAB_SETTINGS -> SettingsTab(
                     onPermissionStatus = onPermissionStatus,
                     onOpenOverlaySettings = onOpenOverlaySettings,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -915,8 +939,23 @@ fun NexusHome(
                     experimentalUpdate = experimentalUpdate,
                     onInstallUpdate = onInstallUpdate
                 )
-                2 -> PersonaTab(onOpenSettings = { selectedTab = 1 })
-                3 -> PluginTab()
+                // 隔离期这两支不可达（导航里没有入口，selectedTab 也只会被置成可见 tab）。
+                // 仍然保留分支而不是删掉：恢复时只改 UiFeatureFlags 一个常量。
+                TAB_CHAT -> PersonaTab(onOpenSettings = { selectedTab = TAB_SETTINGS })
+                TAB_PLUGIN -> PluginTab()
+                else -> HomeTab(
+                    onPermissionStatus = onPermissionStatus,
+                    onToggleWakeWord = onToggleWakeWord,
+                    onRecordPermissionStatus = onRecordPermissionStatus,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenOverlaySettings = onOpenOverlaySettings,
+                    onOpenBatteryOptimization = onOpenBatteryOptimization,
+                    onShowAnnouncement = onShowAnnouncement,
+                    announcementLoading = announcementLoading,
+                    onAskCopilot = onAskCopilot,
+                    onVoiceInput = onVoiceInput,
+                    onOpenArchive = { archiveOpen = true }
+                )
             }
         }
     }
