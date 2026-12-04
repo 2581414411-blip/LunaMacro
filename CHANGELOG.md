@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.9.36] - 2026-12-05 · 桥补 input_text / list_macros，事件通道落地，修「cancel 停不下来」
+
+动作清单 4 → 6，同时把协议 §10 那个「写了但没实现」的事件通道真正做出来。
+这一版有一半是修漏洞 —— 都是 P0 里「不修就会在上线第一天返工」的项。
+
+### 新增动作
+
+- `input_text`：往输入框写字，语义是**替换**不是追加。三道闸：
+  系统页面 → `NEED_HUMAN(system_ui)`；敏感界面 → `NEED_HUMAN(sensitive_ui)`；
+  **节点级密码框** → `NEED_HUMAN(password_field)`（普通 App 里的支付/登录密码框，
+  包名与应用名都不敏感，只靠 `SafetyPolicy.isSensitiveUi` 会一路放行）。
+  失败回 `UNKNOWN_RESULT` 而不是 `TARGET_NOT_FOUND`：分不清「没找到框」与
+  「写进去了但校验不过」，报成可重试会被再写一遍。
+  响应只回 `target` / `index` / `matched` / `length` / `method` / `changed`，**不回显内容**。
+- `list_macros`：列出宏，带 `coordinateSteps`（坐标步数量，供确认弹窗提示风险）。
+
+### 新增：事件通道（协议 §10，18081）
+
+- `bridge/MplEvents.kt`：生产者 → 落盘 `mpl_events_pending.jsonl` → 单线程投递，
+  退避 0.5/2/8s，上限 50 条、30 分钟过期、超限丢最旧、`id` 带序号供对端去重。
+- 顺序硬约束：**先 `ledger.done()` 再广播**。反了会出现「对方知道做了、我们不知道」。
+- 终态自动发 `action_done`，`summary` 是人话（「点了「发送」」），**不含输入内容**。
+- `health` 新增 `eventsPending`，排查「对方没收到」时有数可看。
+
+### 修复
+
+- **`cancel` 停不下来**（`MacroPlayer`）：步间等待与 `WAIT` 步以前用 `delay()`，
+  进去之后 `stop()` 只置标志位、叫不醒它。步间等待设 30s 就要等满 30s，
+  而协议给 `cancel` 的预算是 2000/5000ms —— 客户端会拿到 TIMEOUT 或
+  「成功了但还在跑」。改成 100ms 一片的可中断等待。
+- **幂等账本窗口短于补发窗口**：`LEDGER_TTL_MS` 10 分钟 → **35 分钟**、
+  上限 64 → **256** 条。断线 20 分钟后重发同一个 id，以前会被当新请求再执行一次。
+- **`health.busy` 自相矛盾**：以前只看 `CopilotEngine` 与 `MacroPlayer`，不含桥自己，
+  于是「health 说闲、请求回 BUSY」。现在含在执计数，并新增 `busyReason`
+  （`bridge` / `macro` / `copilot`），客户端能判断该等还是该发 `cancel`。
+
+### 指标
+
+- `bridge/MplMetrics.kt`：按天写 `mpl_metrics-yyyyMMdd.jsonl`，单文件 2MB 上限、保留 7 天、
+  只存动作名/结果码/耗时/`changed` 三态，**不上传、不存文字**。
+- `snapshot()` 供后续在设置页展示；重复点击率是红线（不为 0 则其余指标不可信）。
+
+### 其它
+
+- `InputTextTool` 支持 `index`：同屏多个提示文字相同的输入框（登录页 + 绑定页）以前无法区分。
+- 协议文档升至 v1.3（`v` 仍为 1）：`input_text` 补 `index`、`list_macros` 响应包一层、
+  `health` 增 `busyReason` / `eventsPending`。
+
 ## [0.9.35] - 2026-11-29 · 隔离对话/插件，桥开 click_text 与 cancel
 
 动作清单从 2 个扩到 4 个：`read_screen` / `open_app` / `click_text` / `cancel`。

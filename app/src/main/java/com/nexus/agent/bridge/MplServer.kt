@@ -25,6 +25,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,6 +95,15 @@ object MplServer {
     private var acceptThreads: List<Thread> = emptyList()
 
     private val running = AtomicBoolean(false)
+
+    /**
+     * 正在执行的动作数（0.9.36）。
+     *
+     * 以前 `health.busy` 只看 `CopilotEngine` 和 `MacroPlayer`，**不含桥自己** ——
+     * 客户端查 health 看到「闲」，紧接着发请求却拿到 BUSY。这是自相矛盾的健康信息，
+     * 客户端无法判断「该等一会儿」还是「该发 cancel」。
+     */
+    private val inFlight = AtomicInteger(0)
 
     /**
      * 4 个 worker（0.9.31 是 2）。
@@ -208,6 +218,9 @@ object MplServer {
 
         serverSockets = sockets
         running.set(true)
+        // 事件通道（0.9.36）：把上次没投递完的事件读回来，并记住 Context
+        runCatching { MplEvents.attach(context) }
+            .onFailure { Log.w(TAG, "事件通道初始化失败：${it.message}") }
         acceptThreads = sockets.map { ss ->
             Thread({ acceptLoop(ss) }, "mpl-accept-${ss.inetAddress.hostAddress}").apply {
                 isDaemon = true
@@ -411,7 +424,12 @@ object MplServer {
             }
 
             is ActionLedger.Begin.Fresh -> {
-                val result = execute(ctx, req)
+                val result = try {
+                    inFlight.incrementAndGet()
+                    execute(ctx, req)
+                } finally {
+                    inFlight.decrementAndGet()
+                }
                 // BUSY / NEEDS_CONFIRM 不能记账：对手要按同一个 id 重试，
                 // 记成 done 之后重试只会拿到同一份错误，永远做不成。
                 //
@@ -422,6 +440,30 @@ object MplServer {
                 } else {
                     ledger.done(req.id, result.json)
                 }
+
+                val elapsed = System.currentTimeMillis() - start
+                // 先记账（上面）再广播（下面）：顺序反了，崩溃恢复会「对方知道做了、我们不知道」
+                runCatching {
+                    MplMetrics.record(
+                        ctx = ctx,
+                        action = req.action,
+                        ok = result.code == null,
+                        code = result.code,
+                        ms = elapsed,
+                        changed = changedOf(result.json),
+                        waitedMs = waitedOf(result.json)
+                    )
+                    MplEvents.emit(
+                        ctx = ctx,
+                        id = "${req.id}#0",
+                        type = "action_done",
+                        action = req.action,
+                        summary = summaryOf(req.action, result.code, result.json),
+                        ok = result.code == null,
+                        code = result.code
+                    )
+                }.onFailure { Log.w(TAG, "事件/指标记录失败：${it.message}") }
+
                 writeJson(out, 200, result.json)
                 MplLog.add(
                     ctx,
@@ -444,6 +486,39 @@ object MplServer {
     }
 
     private data class Exec(val json: String, val code: String?)
+
+    /** 从响应里取 `changed` 三态：`null` 表示算不出来，也用于「没有这个概念的动作」 */
+    private fun changedOf(json: String): Boolean? {
+        val d = runCatching { JSONObject(json).optJSONObject("data") }.getOrNull() ?: return null
+        if (!d.has("changed") || d.isNull("changed")) return null
+        return d.optBoolean("changed")
+    }
+
+    /** 从响应里取 settle 实际等待；没有这个字段返回 -1 */
+    private fun waitedOf(json: String): Long {
+        val d = runCatching { JSONObject(json).optJSONObject("data") }.getOrNull() ?: return -1
+        return if (d.has("waitedMs")) d.optLong("waitedMs", -1) else -1
+    }
+
+    /**
+     * 事件里给人看的一句话。
+     *
+     * **绝不包含输入框内容**：`input_text` 的 data 里只有 target（控件名）与 length，
+     * 明文只在动作执行那一刻存在，不落盘、不广播。
+     */
+    private fun summaryOf(action: String, code: String?, json: String): String {
+        val data = runCatching { JSONObject(json).optJSONObject("data") }.getOrNull()
+        val target = data?.optString("text").orEmpty()
+            .ifBlank { data?.optString("target").orEmpty() }
+        val stuck = data?.optString("stuckAt").orEmpty()
+        return when {
+            code == null && action == "click_text" && target.isNotBlank() -> "点了「$target」"
+            code == null && action == "input_text" && target.isNotBlank() -> "在「$target」里输入了内容"
+            code == null -> "$action 完成"
+            code == MplProtocol.Code.NEED_HUMAN && stuck.isNotBlank() -> "停下等你：$stuck"
+            else -> "$action 未完成（$code）"
+        }
+    }
 
     private fun execute(ctx: Context, req: MplProtocol.Request): Exec {
         val start = System.currentTimeMillis()
@@ -568,7 +643,19 @@ object MplServer {
             put("keyguard", km?.isKeyguardLocked ?: false)
             put("foreground", fg ?: JSONObject.NULL)
             put("sensitiveUi", SafetyPolicy.isSensitiveUi(ctx, fg))
-            put("busy", CopilotEngine.isBusy || MacroPlayer.isPlaying)
+            put("busy", inFlight.get() > 0 || CopilotEngine.isBusy || MacroPlayer.isPlaying)
+            // 0.9.36：告诉客户端「忙在哪」，它才知道该等（copilot）还是该发 cancel（macro/bridge）
+            put(
+                "busyReason",
+                when {
+                    inFlight.get() > 0 -> "bridge"
+                    MacroPlayer.isPlaying -> "macro"
+                    CopilotEngine.isBusy -> "copilot"
+                    else -> JSONObject.NULL
+                }
+            )
+            // 未投递事件条数：排查「对方没收到」时第一个该看的数
+            put("eventsPending", MplEvents.pendingCount())
             put("actions", JSONArray().also { arr -> MplProtocol.actions().forEach { arr.put(it) } })
             put(
                 "limits",

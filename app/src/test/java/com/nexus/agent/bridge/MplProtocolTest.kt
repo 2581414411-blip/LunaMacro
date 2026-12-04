@@ -111,16 +111,27 @@ class MplProtocolTest {
     // ---------------------------------------------------------------- 动作清单
 
     @Test
-    fun `本版本上报四个动作，没做的三个不谎报`() {
-        assertEquals(listOf("read_screen", "open_app", "click_text", "cancel"), MplProtocol.actions())
+    fun `本版本上报六个动作，没做的那个不谎报`() {
+        assertEquals(
+            listOf("read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel"),
+            MplProtocol.actions()
+        )
         assertTrue(MplProtocol.isSupported("read_screen"))
         assertTrue(MplProtocol.isSupported("open_app"))
         assertTrue(MplProtocol.isSupported("click_text"))
+        assertTrue(MplProtocol.isSupported("input_text"))
+        assertTrue(MplProtocol.isSupported("list_macros"))
         assertTrue(MplProtocol.isSupported("cancel"))
-        // 这三个还没实现：谎报会让客户端调出 UNKNOWN_ACTION，还会被误读成版本旧
-        assertFalse(MplProtocol.isSupported("input_text"))
+        // run_macro 还没实现：谎报会让客户端调出 UNKNOWN_ACTION，还会被误读成版本旧
         assertFalse(MplProtocol.isSupported("run_macro"))
-        assertFalse(MplProtocol.isSupported("list_macros"))
+    }
+
+    @Test
+    fun `开放的动作都必须有规格`() {
+        val specNames = MplProtocol.SPECS.map { it.name }.toSet()
+        MplProtocol.actions().forEach {
+            assertTrue("「$it」没有 SPECS 条目，超时与只读标记会缺失", it in specNames)
+        }
     }
 
     @Test

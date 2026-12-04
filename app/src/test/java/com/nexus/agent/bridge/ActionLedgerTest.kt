@@ -95,12 +95,14 @@ class ActionLedgerTest {
     @Test
     fun `账本不无限长`() {
         val l = ledger()
-        repeat(80) { i ->
+        // 0.9.36：上限从 64 提到 256 —— 账本 TTL 必须覆盖事件补发窗口（30 分钟），
+        // 64 条在高频操作下十几分钟就被挤空，断线重发会变成重复执行。
+        repeat(300) { i ->
             now += 100
             l.begin("id-$i")
             l.done("id-$i", """{"ok":true}""")
         }
-        assertTrue("账本应裁剪到 64 条以内，实际 ${l.size()}", l.size() <= 64)
+        assertTrue("账本应裁剪到 256 条以内，实际 ${l.size()}", l.size() <= 256)
     }
 
     @Test

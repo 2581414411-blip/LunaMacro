@@ -32,8 +32,15 @@ object MplProtocol {
     /** 请求体上限 */
     const val MAX_BODY = 16 * 1024
 
-    /** 幂等记录保留多久 */
-    const val LEDGER_TTL_MS = 10 * 60_000L
+    /**
+     * 幂等记录保留多久。
+     *
+     * 必须 **不短于** 事件补发窗口（协议 §10：30 分钟待发队列）。
+     * 0.9.35 时这里还是 10 分钟，比补发窗口短 20 分钟 ——
+     * 断线 20 分钟后 MPL 重发同一个 id，账本已经忘了，会当新请求再执行一次，
+     * 正好撞上「重复点击」这条红线。留 5 分钟余量。
+     */
+    const val LEDGER_TTL_MS = 35 * 60_000L
 
     /** health 里报给客户端的默认 / 最大超时 */
     const val DEFAULT_TIMEOUT_MS = 15_000L
@@ -121,11 +128,13 @@ object MplProtocol {
     /**
      * 本版本真正开放的动作。
      *
-     * 0.9.31 只开两个只读的；0.9.35 加上 `click_text` 与 `cancel`。
-     * `input_text` / `run_macro` / `list_macros` 还没做 —— **协议允许只上报一部分**，
-     * 客户端必须按 `health.actions` 协商，别照文档表格调（会拿 UNKNOWN_ACTION）。
+     * 0.9.31 只开两个只读的；0.9.35 加上 `click_text` 与 `cancel`；
+     * 0.9.36 加上 `input_text` 与 `list_macros`。
+     * `run_macro` 还没做 —— **协议允许只上报一部分**，客户端必须按 `health.actions`
+     * 协商，别照文档表格调（会拿 UNKNOWN_ACTION）。
      */
-    val ACTIONS: List<String> = listOf("read_screen", "open_app", "click_text", "cancel")
+    val ACTIONS: List<String> =
+        listOf("read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel")
 
     /** 上报给客户端的动作清单 */
     fun actions(): List<String> = ACTIONS

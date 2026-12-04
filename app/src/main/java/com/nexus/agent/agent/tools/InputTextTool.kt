@@ -59,6 +59,9 @@ object InputTextTool : Tool {
         val text = args["text"]?.toString() ?: return "错误：缺少 text 参数"
         if (text.isEmpty()) return "错误：text 为空"
         val target = args["target"]?.toString()?.trim().orEmpty()
+        // 0.9.36：同屏可能有多个提示文字相同的输入框（登录页 + 绑定页同屏），
+        // 只给 target 无法区分，必须能像 click_text 一样指定第几个。
+        val index = (args["index"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
         val pressEnter = when (val v = args["pressEnter"]) {
             is Boolean -> v
             null -> false
@@ -68,14 +71,14 @@ object InputTextTool : Tool {
         val ctx = ShizukuManager.appContext()
 
         // ① 无障碍直写（最优）
-        var result = tryAccessibility(text, target)
+        var result = tryAccessibility(text, target, index)
 
         // 节点没找到但给了 target：先点一下目标，让它抢到焦点，再试一次
         if (result == null && target.isNotEmpty()) {
-            val activated = tapTarget(target)
+            val activated = tapTarget(target, index)
             if (activated) {
                 Thread.sleep(350)
-                result = tryAccessibility(text, target)
+                result = tryAccessibility(text, target, index)
             }
         }
 
@@ -115,7 +118,7 @@ object InputTextTool : Tool {
      *
      * @return 成功/失败的可读结果；返回 null 表示「拿不到节点，可以走下一级兜底」
      */
-    private fun tryAccessibility(text: String, target: String): String? {
+    private fun tryAccessibility(text: String, target: String, index: Int): String? {
         if (!NexusAccessibilityService.isBound()) return null
         val service = NexusAccessibilityService.getInstance() ?: return null
         val root = try {
@@ -127,7 +130,7 @@ object InputTextTool : Tool {
 
         var node: AccessibilityNodeInfo? = null
         try {
-            node = pickEditableNode(root, target) ?: return null
+            node = pickEditableNode(root, target, index) ?: return null
 
             // 聚焦：部分 App 不聚焦会静默忽略 SET_TEXT
             try {
@@ -197,20 +200,23 @@ object InputTextTool : Tool {
     /**
      * 在 UI 树里挑一个最可能的输入框。
      *
-     * 优先级：target 命中 > 当前焦点 > 页面上唯一输入框 > 面积最大的那个。
+     * 优先级：target 命中（同 target 时按 [index] 取第几个）> 当前焦点 > 页面上唯一输入框 > 面积最大的那个。
      */
     private fun pickEditableNode(
         root: AccessibilityNodeInfo,
-        target: String
+        target: String,
+        index: Int = 0
     ): AccessibilityNodeInfo? {
         val editables = mutableListOf<AccessibilityNodeInfo>()
         collectEditable(root, editables)
 
         if (target.isNotEmpty()) {
-            val hit = editables.firstOrNull { matches(it, target) }
-            if (hit != null) {
-                editables.forEach { if (it !== hit) safeRecycle(it) }
-                return hit
+            val hits = editables.filter { matches(it, target) }
+            if (hits.isNotEmpty()) {
+                // 越界时回退第一个：工具层保持宽容，严格越界由 MPL 桥判（回 TARGET_NOT_FOUND）
+                val picked = hits.getOrNull(index) ?: hits[0]
+                editables.forEach { if (it !== picked) safeRecycle(it) }
+                return picked
             }
         }
 
@@ -283,8 +289,8 @@ object InputTextTool : Tool {
             id.contains(target, ignoreCase = true)
     }
 
-    /** 点一下 target（激活输入框用） */
-    private fun tapTarget(target: String): Boolean {
+    /** 点一下 target（激活输入框用）；同 target 多个时按 [index] 取 */
+    private fun tapTarget(target: String, index: Int = 0): Boolean {
         val hits = ToolSupport.findNodes { node ->
             val t = node.text?.toString().orEmpty()
             val d = node.contentDescription?.toString().orEmpty()
@@ -293,7 +299,7 @@ object InputTextTool : Tool {
                 d.contains(target, ignoreCase = true) ||
                 h.contains(target, ignoreCase = true)
         }
-        val first = hits.firstOrNull() ?: return false
+        val first = hits.getOrNull(index) ?: hits.firstOrNull() ?: return false
         val ok = ToolSupport.injectTap(first.centerX, first.centerY)
         if (ok) Log.i(TAG, "input_text 先点击 \"$target\" 激活输入框")
         return ok

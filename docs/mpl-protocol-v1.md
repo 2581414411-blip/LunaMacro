@@ -5,7 +5,7 @@
 > 冻结范围：**信封 + 错误码语义 + 鉴权约定 + health/event 字段**。动作取值清单不冻结（靠 `health.actions` 协商）。
 > 变更规则：任何字段改名 / 语义变化 → `v: 2`；纯新增字段 → 留 v1，双方必须忽略未知字段。
 > 校验方式：本文件在两个仓库中逐字节相同，各 README 记 `sha256`。不一致即表示有一方未同步。
-> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v1.2`（2026-11-29）落地 `changed` 三态、settle 常量、`NEED_HUMAN`、`cancel`，见 §5.3 / §5.7 / §6.1。两版 `v` 均为 `1`（都是加法）。
+> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v1.2`（2026-11-29）落地 `changed` 三态、settle 常量、`NEED_HUMAN`、`cancel`，见 §5.3 / §5.7 / §6.1。`v1.3`（2026-12-05）开放 `input_text` / `list_macros`，补 `index`、`busyReason`、`eventsPending`，见 §5.4 / §5.6 / §9 / §10。三版 `v` 均为 `1`（都是加法）。
 
 ---
 
@@ -167,9 +167,9 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 | `open_app` | `{appName}` | safe | 20000 / 30000 | 0.9.31 |
 | `click_text` | `{text, index?: 0}` | caution | 8000 / 12000 | 0.9.35 |
 | `cancel` | `{}` | safe | 2000 / 5000 | 0.9.35 |
-| `input_text` | `{text, target?}` | caution | 8000 / 12000 | 待定 |
+| `input_text` | `{text, target?, index?}` | caution | 8000 / 12000 | 0.9.36 |
 | `run_macro` | `{macroId}` | caution | 60000 / 120000 | 待定 |
-| `list_macros` | `{}` | safe | 3000 / 5000 | 待定 |
+| `list_macros` | `{}` | safe | 3000 / 5000 | 0.9.36 |
 
 > `click_text` 的默认超时从 5000 提到 8000：v1.2 起它自带 settle（上限 800ms）+ 前后两次读树。
 > 5 秒在慢机器上会把「已经点下去了、正在等界面稳定」判成 `TIMEOUT`，而客户端拿到 `TIMEOUT` 会当没做成 —— 又是一次重复点击。
@@ -237,6 +237,38 @@ changed = 包名变了 ? true
 
 `target` 为输入框提示文字/描述，省略则取当前焦点框或页面唯一输入框。语义为**替换**而非追加。
 
+`index`（可选，默认 `0`）：同屏多个提示文字相同的输入框时选第几个 ——
+与 `click_text` 的 `index` 同义。没有它，「登录页 + 绑定页同屏两个『手机号』」无法区分。
+
+**三道闸，命中任一即 `NEED_HUMAN`（不写入）：**
+
+| 情况 | `error.reason` |
+|---|---|
+| 系统页面（授权 / 安装 / 设置 / 锁屏） | `system_ui` |
+| 敏感界面（银行 / 支付 / 密码管理器，按包名与应用名判） | `sensitive_ui` |
+| **目标节点是密码框**（`isPassword`） | `password_field` |
+
+第三道是节点级的：普通 App 里的支付密码、登录密码框，包名与应用名都不敏感，
+只按包名判会一路放行。这是「读」与「写」方向相反造成的差异 —— `read_screen` 把
+可编辑节点掩成 `***` 就够了，写入必须单独拦。
+
+成功响应（**不回显输入内容**）：
+
+```json
+{ "target": "搜索", "index": 0, "matched": 2, "length": 6,
+  "method": "accessibility_set_text", "changed": true }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `target` | 实际写入的输入框标识（提示文字/文本/资源 ID，取第一个非空） |
+| `length` | 写入字符数 —— 不回内容 |
+| `method` | `accessibility_set_text` / `clipboard_paste` / `shell_input` / `unknown` |
+| `changed` | 三态，同上 |
+
+失败时 `UNKNOWN_RESULT` 而不是 `TARGET_NOT_FOUND`：三级兜底都失败时，分不清是
+「没找到框」还是「写进去了但校验不过」。后者报成可重试的错误，会被再写一遍。
+
 ### 5.5 `run_macro`
 
 - `macroId` = 宏月 `MacroStore` 的 UUID（由 `list_macros` 获得）。
@@ -246,11 +278,17 @@ changed = 包名变了 ? true
 ### 5.6 `list_macros`
 
 ```json
-[
-  { "id": "…", "name": "每日签到", "steps": 6, "coordinateSteps": 0 },
-  { "id": "…", "name": "刷图", "steps": 24, "coordinateSteps": 19 }
-]
+{
+  "macros": [
+    { "id": "…", "name": "每日签到", "steps": 6, "coordinateSteps": 0 },
+    { "id": "…", "name": "刷图", "steps": 24, "coordinateSteps": 19 }
+  ],
+  "count": 2
+}
 ```
+
+> v1.3 之前这里写的是裸数组。信封的 `data` 只能是对象，实现上必须包一层；
+> 现统一为 `{macros, count}`，属新增字段，`v` 仍为 1。
 
 `coordinateSteps` 供 MPL 在确认弹窗中提示「这个动作里有 N 步是按坐标点的，可能点错」。
 
@@ -366,7 +404,7 @@ changed = 包名变了 ? true
 {
   "v": 1,
   "app": "LunaMacro",
-  "version": "0.9.35",
+  "version": "0.9.36",
   "port": 18080,
   "ts": 1795300000000,
   "ready": true,
@@ -377,7 +415,9 @@ changed = 包名变了 ? true
   "foreground": "com.tencent.mm",
   "sensitiveUi": false,
   "busy": false,
-  "actions": ["read_screen", "open_app", "click_text", "cancel"],
+  "busyReason": null,
+  "eventsPending": 0,
+  "actions": ["read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel"],
   "limits": { "defaultTimeoutMs": 15000, "maxTimeoutMs": 120000 }
 }
 ```
@@ -388,11 +428,17 @@ changed = 包名变了 ? true
 | `injection` | `shizuku` / `accessibility` / `none` —— 描述**写动作**的注入能力 |
 | `screenOn` | 息屏时手势落不到控件，客户端不应发写动作 |
 | `keyguard` | 锁屏时无障碍根节点是锁屏界面，写动作必然失败 |
-| `busy` | 与 `BUSY` 错误码同源 |
+| `busy` | 与 `BUSY` 错误码同源，**包含桥自身正在执行的动作** |
+| `busyReason` | `bridge` / `macro` / `copilot` / `null` —— 决定该等（copilot）还是该发 `cancel`（macro / bridge） |
+| `eventsPending` | 未投递事件条数（0 ~ 50）。对方一直收不到事件时，先看这个数 |
 
 客户端缓存 `health` 不超过 30 秒，并在 `injection=none` 时**强制刷新一次**再放弃。
 
 ## 10. 事件（宏月 → MPL）
+
+> **0.9.36 起已实现**（`bridge/MplEvents.kt`）。此前本节只有常量、无生产者，属空头承诺。
+> 实现要点：先 `ActionLedger.done()` 再广播；落盘 `mpl_events_pending.jsonl` 防进程被杀；
+> 单线程投递，失败退避 0.5 / 2 / 8 秒，最多 3 次后丢弃（避免一条坏事件卡住队头）。
 
 ```
 POST http://127.0.0.1:18081/v1/event
@@ -461,3 +507,4 @@ screenshot      —— 屏幕内容不交给外部 App（v2 若确有必要，�
 | 2026-11-22 | v1.1 | 新增可选字段 `sentAt`（§4.1）：服务端按年龄拒执行陈旧请求，消灭「冻结期间积压的点击在解冻时集中执行」。`v` 仍为 `1`，旧客户端不带该字段则按新鲜处理。`BUSY` 改为以 `retryAfterMs` 为准。新增 §6.2 区分 `BUSY` 与「无响应」。**本行变更使 sha256 换新，双方需重新记录** |
 | 2026-11-28 | v1.1（措辞） | §5 动作表「引入版本」列：`click_text` / `input_text` / `run_macro` / `list_macros` 由 `0.9.32` 改为 `v1.2 待定`（这四个动作 0.9.33 仍未实现，原标注会让客户端以为"版本太旧"）。同时把「`health.actions` 是能力声明」强化为「唯一能力来源，表格不构成能力承诺」。**纯措辞，`v` 与字段语义均未变**，但字节变了，sha256 需两边重新对齐 |
 | 2026-11-29 | v1.2 | 落地两方四轮对齐的结果：① `changed` 定为**三态**，`null` = 算不出来且禁止进重试（§5.3）；② settle 常量 `120` / `800` 写进正文，时序图定死，并点明「上限是主路径不是保险」；③ 新增错误码 `NEED_HUMAN`（13 个），人话走 `data.stuckAt`，其余错误的 `data` 一律 `null`；④ `click_text` 默认超时 5000 → 8000；⑤ 新增动作 `cancel`（§5.7），幂等且不受忙闸约束；⑥ `reason` 增加 `inject_failed` / `system_ui`。**`v` 仍为 `1`**：新增枚举与字段都是加法，旧客户端按「不认识的 code = 不重试」处理即可 |
+| 2026-12-05 | v1.3 | ① 开放 `input_text`（§5.4）：参数补 `index?`，明确三道闸（`system_ui` / `sensitive_ui` / **`password_field` 节点级**），响应不回显内容、失败回 `UNKNOWN_RESULT`；② 开放 `list_macros`（§5.6）：响应由裸数组改为 `{macros, count}`；③ `health`（§9）新增 `busyReason` / `eventsPending`，`busy` 含桥自身在执；④ §10 事件通道由「只有常量」变为已实现。**`v` 仍为 `1`**：全部是新增字段/取值 |

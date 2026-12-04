@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>宏月 · 大总攻全局架构蓝图 0.10.0</title>
+<style>
+:root{
+  --bg:#fbfbfc; --fg:#1c1f23; --muted:#5b6472; --line:#e3e6ea;
+  --card:#ffffff; --accent:#0b6b74; --accent-soft:#e6f2f3;
+  --code-bg:#f5f7f9; --code-fg:#26303b; --th:#f0f3f6;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#15181c; --fg:#e6e9ee; --muted:#9aa4b2; --line:#2b313a;
+    --card:#1b1f25; --accent:#5cc8cf; --accent-soft:#12333a;
+    --code-bg:#12161a; --code-fg:#cdd6e0; --th:#20252c;
+  }
+}
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--bg); color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif;
+  font-size:15.5px; line-height:1.78; letter-spacing:.01em;
+}
+.page{max-width:920px; margin:0 auto; padding:56px 28px 120px;}
+h1{font-size:29px; line-height:1.35; margin:0 0 10px; letter-spacing:-.01em;}
+h2{font-size:21px; margin:52px 0 14px; padding-bottom:9px; border-bottom:1px solid var(--line);}
+h3{font-size:17px; margin:34px 0 10px; color:var(--accent);}
+h4{font-size:15.5px; margin:24px 0 8px;}
+p{margin:12px 0;}
+strong{font-weight:650;}
+a{color:var(--accent); text-decoration:none; border-bottom:1px solid transparent;}
+a:hover{border-bottom-color:var(--accent);}
+hr{border:0; border-top:1px solid var(--line); margin:40px 0;}
+blockquote{
+  margin:16px 0; padding:12px 16px; background:var(--accent-soft);
+  border-left:3px solid var(--accent); border-radius:0 8px 8px 0; color:var(--fg);
+}
+ul,ol{margin:12px 0; padding-left:24px;}
+li{margin:6px 0;}
+li>ul{margin:4px 0;}
+code{
+  font-family:"JetBrains Mono","Cascadia Code",Consolas,"Courier New",monospace;
+  font-size:13px; background:var(--code-bg); color:var(--code-fg);
+  padding:1.5px 5px; border-radius:4px; border:1px solid var(--line);
+}
+.code{
+  margin:18px 0; border:1px solid var(--line); border-radius:10px;
+  background:var(--code-bg); overflow:hidden;
+}
+.code-lang{
+  font-family:ui-monospace,Consolas,monospace; font-size:11px; letter-spacing:.08em;
+  text-transform:uppercase; color:var(--muted); padding:7px 14px;
+  border-bottom:1px solid var(--line);
+}
+.code pre{margin:0; padding:14px 16px; overflow-x:auto;}
+.code pre code{
+  background:none; border:0; padding:0; font-size:12.8px; line-height:1.66;
+  color:var(--code-fg); white-space:pre;
+}
+.table-wrap{margin:18px 0; overflow-x:auto; border:1px solid var(--line); border-radius:10px;}
+table{border-collapse:collapse; width:100%; font-size:14px;}
+th,td{padding:9px 13px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line);}
+th{background:var(--th); font-weight:650; white-space:nowrap;}
+tbody tr:last-child td{border-bottom:0;}
+.toc{
+  margin:32px 0 8px; padding:18px 22px; background:var(--card);
+  border:1px solid var(--line); border-radius:12px;
+}
+.toc-title{font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-bottom:10px;}
+.toc ol{margin:0; padding-left:20px;}
+.toc li{margin:5px 0; font-size:14.5px;}
+.toc a{border:0;}
+.toc .lv1{font-weight:600;}
+.meta{color:var(--muted); font-size:13.5px; margin:0 0 6px;}
+@media print{
+  body{background:#fff; color:#000;}
+  .toc{break-after:page;}
+  .code,table,blockquote{break-inside:avoid;}
+}
+</style>
+</head>
+<body>
+<main class="page">
+<nav class="toc"><div class="toc-title">目录</div><ol><li class="lv1"><a href="#宏月-大总攻全局架构蓝图">宏月 · 大总攻全局架构蓝图</a></li><li class="lv2"><a href="#零-先说三件与你描述不一致的事">零、先说三件与你描述不一致的事</a></li><li class="lv2"><a href="#一-现状体检">一、现状体检</a></li><li class="lv2"><a href="#二-板块一-认知闭环重构">二、板块一：认知闭环重构</a></li><li class="lv2"><a href="#三-板块二-赛博房间">三、板块二：赛博房间</a></li><li class="lv2"><a href="#四-板块三-qq2-自动化接入">四、板块三：QQ2 自动化接入</a></li><li class="lv2"><a href="#五-room-表结构总表">五、Room 表结构总表</a></li><li class="lv2"><a href="#六-为什么这个顺序">六、为什么这个顺序</a></li><li class="lv2"><a href="#七-需要你拍板的-5-件事">七、需要你拍板的 5 件事</a></li><li class="lv2"><a href="#八-风险清单">八、风险清单</a></li><li class="lv2"><a href="#九-下一步">九、下一步</a></li></ol></nav>
+<h1 id="宏月-大总攻全局架构蓝图">宏月 · 大总攻全局架构蓝图</h1>
+<p><strong>版本</strong>：0.10.0（建议）· <strong>日期</strong>：2026-11-12 · <strong>基线</strong>：0.9.15 / Room v9 / versionCode 113 <strong>状态</strong>：待合伙人拍板，确认后按批次落地</p>
+<hr>
+<h2 id="零-先说三件与你描述不一致的事">零、先说三件与你描述不一致的事</h2>
+<p>写代码前必须对齐，否则方向会偏。</p>
+<h3 id="0-1-学习逻辑是分散的-半对-但分散的位置不是你以为的地方">0.1 「学习逻辑是分散的」——半对，但分散的位置不是你以为的地方</h3>
+<p><code>memory/</code> 包里那四层（感知 / 沉淀 / 路由 / 反馈）<strong>在 0.9.14 就已经完整成立了</strong>：</p>
+<div class="table-wrap"><table><thead><tr>
+<th>你说的层</th>
+<th>现有实现</th>
+<th>状态</th>
+</tr></thead><tbody>
+<tr>
+<td>感知层 Raw Trace</td>
+<td><code>MemoryRecorder.recordSuccess/Failure/Aborted/ReplayFail</code> → <code>raw_trace</code></td>
+<td>✅ 已有</td>
+</tr>
+<tr>
+<td>沉淀层离线巩固</td>
+<td><code>MemoryConsolidator.consolidate</code> + <code>MemoryNightShift</code>（凌晨 3 点，WorkManager）</td>
+<td>✅ 已有</td>
+</tr>
+<tr>
+<td>路由层秒回/增强</td>
+<td><code>MemoryRouter.route</code> 三级分流，<code>AgentRunner.kt:119</code> 插入</td>
+<td>✅ 已有</td>
+</tr>
+<tr>
+<td>反馈层自纠错</td>
+<td><code>onReplayFail</code> 降级 + 写回 <code>raw_trace(memoryId)</code></td>
+<td>✅ 已有</td>
+</tr>
+</tbody></table></div>
+<p><strong>真正分散的是另一套东西</strong>：<code>habit/</code>（自我学习，0.9.11–0.9.12）。它是<strong>并行的第二条学习线</strong>，采集源、存储、状态机、执行通道、转正规则全都和 <code>memory/</code> 不一样，两边<strong>零代码引用</strong>，只在人格提示词里各注入一段。</p>
+<p>所以板块一的实际任务是 <strong>「两套合并成一套」</strong>，不是「从零搭闭环」。这决定了工作量：不是 3 周，是 1 周半，而且风险集中在<strong>迁移</strong>而不是<strong>新写</strong>。</p>
+<h3 id="0-2-你提到的两个类型不存在">0.2 你提到的两个类型不存在</h3>
+<ul>
+<li><code>ExperienceMemory</code> —— 代码里没有。对应物是 <strong><code>intent_tip</code> 表</strong>（<code>Entities.kt:586</code>），字段 <code>tipKey / fingerprint / intentKey / pkg / tip / hits</code>，上限 60 条、单条 60 字。</li>
+<li><code>UnifiedBrain</code> —— 代码里也没有。项目里没有一个叫这个名字的类。你可能指的是「统一入口」这个<strong>概念</strong>，对应实现是 <code>CopilotEngine.ask()</code>（对话入口）+ <code>AgentRunner.runTask()</code>（任务入口）两个并列的门。</li>
+</ul>
+<p>蓝图里我沿用真实类名，不发明新抽象。</p>
+<h3 id="0-3-回放失败立刻标记过期-这条建议-不要-照做">0.3 「回放失败立刻标记过期」这条建议<strong>不要</strong>照做</h3>
+<p>现状：单次回放失败 → 只降级到 LLM + <code>consecutiveFail+1</code>；<strong>连续 2 次</strong>才 <code>revoked</code>。</p>
+<p>一次就作废的问题：界面卡了一下、网络慢半拍、广告浮层挡住按钮，都会让一条本来好用的记忆当场报废。而它对用户的表现是「她以前会做，今天突然不会了」，比慢两秒难受得多。</p>
+<p>替代方案（推荐）：加中间态 <code>suspect</code>。</p>
+<div class="code"><div class="code-lang">text</div><pre><code>active --(回放失败 1 次)--&gt; suspect   // 不再参与路由，但行保留、不删
+suspect --(当天夜里该界面有成功轨迹)--&gt; active   // 自己恢复
+suspect --(连续 2 次失败)--&gt; revoked   // 真废了</code></pre></div>
+<p>这样「立刻不拦」的诉求满足（不留悬念地降级），又不会因为一次抖动永久损失一条肌肉记忆。</p>
+<hr>
+<h2 id="一-现状体检">一、现状体检</h2>
+<h3 id="1-1-学习线-a-外挂记忆-memory-默认-开">1.1 学习线 A：外挂记忆（<code>memory/</code>，默认<strong>开</strong>）</h3>
+<div class="code"><div class="code-lang">text</div><pre><code>用户说「打开微信搜订阅号」
+  → AgentRunner.kt:119  MemoryRouter.route(任务, 界面指纹)
+      ① Muscle：指纹≥0.75 &amp;&amp; 意图≥0.72 → MemoryReplay.run 回放（0 次模型调用）
+      ② Enhanced：命中 intent_tip → 注入提示词，走 LLM
+      ③ Cold：什么都没有
+  → Executor 执行（actionSink 收集 ActionStep）
+  → AgentRunner.kt:313  MemoryRecorder 写一行 raw_trace（不加工）
+  → 凌晨 3 点 MemoryConsolidator：
+       分组（指纹|意图）→ LCS 求骨架 → 覆盖率&lt;0.6 不学 → success≥3 建 ACTIVE
+                                     → 失败≥2 次调模型写 intent_tip（一批最多 3 个坑）
+                                     → MemoryProfile 重建偏好
+                                     → 归档（processedAt）+ 7 天后清理</code></pre></div>
+<p>存储：Room <code>raw_trace</code> / <code>action_memory</code> / <code>intent_tip</code> + <code>filesDir/memory/profile.txt</code>。 转正：<strong>自动</strong>（successCount ≥ 3）。 回放：<code>MemoryReplay</code> → <code>Executor.executeToolGuarded</code>（享受插件白名单/安全策略/审计四道闸）。</p>
+<h3 id="1-2-学习线-b-自我学习-habit-默认-关-免责声明-v2">1.2 学习线 B：自我学习（<code>habit/</code>，默认<strong>关</strong> + 免责声明 v2）</h3>
+<div class="code"><div class="code-lang">text</div><pre><code>无障碍事件 → NexusAccessibilityService.kt:127 → HabitCollector
+  → HabitPrivacy 三道闸（包名黑名单 / 界面敏感词 / 密码框）
+  → filesDir/habit/YYYY-MM-DD.jsonl（保留 7 天）
+冷启动每日一次 / 设置页手动 → HabitLearner 统计画像 → profile.txt
+                            → HabitTrace.mine（15 秒断档切 episode、Dice 0.7 聚类、LCS 骨架）
+                            → skills.dat（candidate）
+用户点「收下」→ active（**唯一转正路径**）
+执行：「让她做」→ HabitSkillBridge.toMacro → MacroPlayer.play(CLICK_TEXT)</code></pre></div>
+<p>存储：<strong>纯文件</strong>（JSONL / profile.txt / skills.dat），不建 Room 表。 转正：<strong>必须用户点击</strong>，无数字阈值。 回放：<code>MacroPlayer</code>（按文字找节点，不按坐标）。</p>
+<h3 id="1-3-两套的重叠与打架-这是板块一要解决的全部">1.3 两套的重叠与打架（这是板块一要解决的全部）</h3>
+<div class="table-wrap"><table><thead><tr>
+<th>维度</th>
+<th>habit</th>
+<th>memory</th>
+<th>冲突后果</th>
+</tr></thead><tbody>
+<tr>
+<td>转正授权</td>
+<td>用户点击</td>
+<td>自动 3 次</td>
+<td>同一件事两套规则，用户会问「凭什么这条它自己就会了」</td>
+</tr>
+<tr>
+<td>骨架</td>
+<td><code>HabitTrace.lcs</code> + Dice</td>
+<td><code>MemoryConsolidator.lcsIndices</code> + 覆盖率</td>
+<td>两份 LCS 实现，改一处另一处不动</td>
+</tr>
+<tr>
+<td>风险词表</td>
+<td>25 词</td>
+<td>29 词（多密码/验证码/身份证/银行卡）</td>
+<td>habit 拦不住的 memory 拦得住，反之亦有</td>
+</tr>
+<tr>
+<td>数字归一</td>
+<td>只归一「数字+量词」</td>
+<td>全部 <code>\d+</code> 归一</td>
+<td>同一界面算出两种指纹，互相不认</td>
+</tr>
+<tr>
+<td>画像</td>
+<td><code>HabitProfile</code> → 人格提示词</td>
+<td><code>MemoryProfile</code> → 人格 + 规划提示词</td>
+<td><strong>同一份提示词里两段"她的习惯"</strong>，token 浪费且口径打架</td>
+</tr>
+<tr>
+<td>步数上限</td>
+<td>8</td>
+<td>12</td>
+<td>同一条路两套判定</td>
+</tr>
+<tr>
+<td>每步延迟</td>
+<td>900ms</td>
+<td>700ms</td>
+<td>—</td>
+</tr>
+<tr>
+<td>关闭语义</td>
+<td>关开关 → 提示词立刻空、执行资格立刻失效</td>
+<td>关开关后 <code>MemoryProfile.block</code> <strong>仍会注入</strong>（<code>MemoryProfile.kt:165</code> 没读开关）</td>
+<td><strong>是个 bug</strong>，关了还念叨</td>
+</tr>
+<tr>
+<td>清除数据</td>
+<td>清 <code>filesDir/habit/</code></td>
+<td>设置页<strong>没有</strong>清空按钮</td>
+<td>用户想重来一遍无处可点</td>
+</tr>
+</tbody></table></div>
+<h3 id="1-4-通知-无障碍-应用分身现状">1.4 通知 / 无障碍 / 应用分身现状</h3>
+<div class="table-wrap"><table><thead><tr>
+<th>能力</th>
+<th>现状</th>
+<th>依据</th>
+</tr></thead><tbody>
+<tr>
+<td><code>NotificationListenerService</code></td>
+<td><strong>完全不存在</strong></td>
+<td>manifest 4 个 service 里没有；<code>StatusBarNotification</code> / <code>RemoteInput</code> 全仓 0 命中</td>
+</tr>
+<tr>
+<td>快捷回复</td>
+<td><strong>完全不存在</strong></td>
+<td>现有通知全是出站展示（前台常驻 / 定时任务 / 主动问候）</td>
+</tr>
+<tr>
+<td>无障碍</td>
+<td>已有，<strong>无包名白名单</strong>，全机事件全收</td>
+<td><code>accessibility_service_config.xml</code> 无 <code>packageNames</code>；伪装成 Google 朗读服务保活</td>
+</tr>
+<tr>
+<td>应用分身</td>
+<td><strong>无任何处理逻辑</strong></td>
+<td><code>分身</code>/<code>双开</code>/<code>UserHandle</code>/<code>clone</code> 全仓 0 命中</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td><code>core-ktx 1.13.1</code>（含 <code>androidx.core:core</code>，<code>RemoteInput</code> 可用）</td>
+<td><code>build.gradle.kts:133</code></td>
+</tr>
+<tr>
+<td>现有包名匹配</td>
+<td>只有 <code>startsWith</code> 前缀（状态机）+ <code>contains</code> 黑名单</td>
+<td>—</td>
+</tr>
+</tbody></table></div>
+<p>结论：板块三是<strong>从零到一</strong>，没有旧代码可复用，也没有旧包袱。</p>
+<h3 id="1-5-房间要用的现成资产">1.5 房间要用的现成资产</h3>
+<div class="table-wrap"><table><thead><tr>
+<th>需要</th>
+<th>现状</th>
+</tr></thead><tbody>
+<tr>
+<td>情绪</td>
+<td><code>PadRuntime.current(): Snapshot</code>（快 PAD / 慢 PAD / 基线 / 时间戳）、<code>moodLabel()</code>、<code>displayLine()</code></td>
+</tr>
+<tr>
+<td>好感度</td>
+<td><code>PersonaEngine.profileSnapshot().affinity</code>（0–100），<code>BondState.levelOf/labelOf/emojiFor</code></td>
+</tr>
+<tr>
+<td>刷新通知</td>
+<td><code>PersonaEngine.notifyEmotionChanged()</code>（PAD 推进后已主动调）</td>
+</tr>
+<tr>
+<td>导航</td>
+<td>4 Tab：0 首页 / 1 设置 / 2 对话 / 3 插件 —— <strong>没有空位</strong></td>
+</tr>
+<tr>
+<td>数据表</td>
+<td>Room v9，12 张表，<code>exportSchema = true</code>，<strong>无 destructive fallback</strong></td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="二-板块一-认知闭环重构">二、板块一：认知闭环重构</h2>
+<h3 id="2-1-核心决策-memory-当骨架-habit-降级为数据源适配器">2.1 核心决策：<code>memory/</code> 当骨架，<code>habit/</code> 降级为数据源适配器</h3>
+<p>不新建第三套。理由：</p>
+<ul>
+<li><code>memory/</code> 有 Room（事务、索引、可查询、可迁移）、有夜间批处理（防污染）、有界面指纹（能定位"在哪儿做"）、有衰减与回放安全闸。这些 <code>habit/</code> 一个都没有，且<strong>补不出来</strong>（文件存储做不了"按指纹+意图查候选"）。</li>
+<li><code>habit/</code> 的独有价值只有一条：<strong>它能看见用户自己怎么点</strong>（不限于 Agent 执行的）。这条必须保留 —— 丢掉等于把"学用户习惯"退化成"学 Agent 习惯"。</li>
+<li><code>habit/</code> 的"用户点击才转正"不是缺陷，是<strong>对无意图数据的正确处理</strong>（见 2.2）。</li>
+</ul>
+<h3 id="2-2-合并的关键洞察-手动操作没有-意图">2.2 合并的关键洞察：手动操作没有「意图」</h3>
+<p>这是整个板块一的技术核心，绕不过去：</p>
+<ul>
+<li>Agent 轨迹有 <code>intent</code>（用户原话「打开微信搜订阅号」）→ 知道"要干什么"→ 可以自动回放。</li>
+<li>无障碍轨迹<strong>没有意图</strong>。用户在微信里点了发送，那是"他想发消息"还是"他在演示给谁看"？程序无法判断。</li>
+</ul>
+<p>所以合并后保留<strong>两条转正路径</strong>，写进同一张 <code>action_memory</code> 表，用 <code>origin</code> 区分：</p>
+<div class="table-wrap"><table><thead><tr>
+<th>origin</th>
+<th>数据源</th>
+<th>转正条件</th>
+<th>回放依据</th>
+</tr></thead><tbody>
+<tr>
+<td><code>agent</code></td>
+<td><code>MemoryRecorder</code>（Agent 执行）</td>
+<td>同指纹同意图成功 ≥ 3（<strong>自动</strong>）</td>
+<td>意图来自用户原话</td>
+</tr>
+<tr>
+<td><code>user</code></td>
+<td>无障碍事件适配器</td>
+<td>用户点「收下」并<strong>给它命名</strong>（沿用 habit 的确认环节）</td>
+<td>意图就是用户命名的那个名字</td>
+</tr>
+</tbody></table></div>
+<p>用户给手动路径起名这一步不能省。名字是唯一的意图来源，也是日后路由能命中的唯一依据。</p>
+<h3 id="2-3-新的四层结构">2.3 新的四层结构</h3>
+<div class="code"><div class="code-lang">text</div><pre><code>┌─ 感知层 ────────────────────────────────────────────────┐
+│  两个入口，同一条裤子：                                    │
+│  ① Agent 执行   MemoryRecorder  → raw_trace(source=agent) │
+│  ② 用户手动     AccessibilityTraceAdapter                │
+│                  → 15 秒断档切 episode                    │
+│                  → raw_trace(source=user, kind=user_path) │
+│  两条都只写一行，零模型调用、零判断。                        │
+└──────────────────────────────────────────────────────────┘
+                          ↓
+┌─ 沉淀层（夜里 3 点）────────────────────────────────────┐
+│  MemoryConsolidator.consolidate：                        │
+│  · source=agent 的组 → 走现有逻辑（LCS→覆盖率→3 次转正）   │
+│  · source=user 的组  → 只产 candidate + 建议名，等用户收下 │
+│  · 两组都参与 intent_tip 提炼（失败≥2 / 回放失败≥1）      │
+│  · 两组都参与 MemoryProfile 重建（**合并画像，只留一份**） │
+└──────────────────────────────────────────────────────────┘
+                          ↓
+┌─ 路由层 ────────────────────────────────────────────────┐
+│  MemoryRouter.route：Muscle → Enhanced → Cold（不变）     │
+│  差异：origin=user 的记忆只在 state=active 且 label 非空   │
+│        时才参与 Muscle（名字是意图来源）                   │
+└──────────────────────────────────────────────────────────┘
+                          ↓
+┌─ 反馈层 ────────────────────────────────────────────────┐
+│  回放失败 → suspect（不参与路由）+ 降级 LLM               │
+│          → 写回 raw_trace(kind=replay_fail, memoryId)    │
+│  夜里：suspect 组若有成功轨迹 → 恢复 active；连败 2 → revoked │
+└──────────────────────────────────────────────────────────┘</code></pre></div>
+<h3 id="2-4-代码切入点-具体到文件与行">2.4 代码切入点（具体到文件与行）</h3>
+<div class="table-wrap"><table><thead><tr>
+<th>动作</th>
+<th>文件</th>
+<th>说明</th>
+</tr></thead><tbody>
+<tr>
+<td>新建</td>
+<td><code>memory/AccessibilityTraceAdapter.kt</code></td>
+<td><code>HabitEvent</code> 序列 → <code>RawTrace</code>。切分复用 <code>HabitTrace.segment</code> 的 15 秒断档，但输出 Room 行</td>
+</tr>
+<tr>
+<td>新建</td>
+<td><code>memory/LegacyHabitImporter.kt</code></td>
+<td>一次性把 <code>filesDir/habit/skills.dat</code> → <code>action_memory(origin=user)</code>，完成后目录改名 <code>habit.migrated</code></td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>accessibility/NexusAccessibilityService.kt:123</code></td>
+<td>转发从 <code>HabitCollector</code> 改到 <code>AccessibilityTraceAdapter</code>（保留原开关语义）</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>memory/MemoryConsolidator.kt:159</code> 分组循环</td>
+<td>按 <code>g.source</code> 分流；新增 user 组产 candidate 分支</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>memory/MemoryConsolidator.kt:535</code> <code>nextStateOnSuccess</code></td>
+<td>加 <code>suspect</code> 恢复逻辑</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>memory/MemoryRouter.kt:94</code> <code>eligible</code></td>
+<td>加 <code>origin=user → label 非空</code> 的约束</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>memory/MemoryRouter.kt:256</code> <code>onReplayFail</code></td>
+<td>改为写 <code>suspect</code></td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>memory/MemoryProfile.kt:65</code> <code>summarize</code></td>
+<td>吸收 <code>HabitLearner</code> 的时段/连带路径统计；<code>block()</code> 补开关判断（修 bug）</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>copilot/PersonaEngine.kt:1757</code></td>
+<td><strong>删掉</strong> <code>HabitMemory.block</code> 的注入（画像已合并，只留一段）</td>
+</tr>
+<tr>
+<td>修改</td>
+<td><code>ui/SettingsTab.kt:1777</code> <code>HabitLearningSection</code></td>
+<td>改造成「她学会的动作」：候选列表 + 收下/命名/不要 + 现有 memory 统计</td>
+</tr>
+<tr>
+<td>废弃</td>
+<td><code>habit/HabitTrace.kt</code>（挖掘部分）、<code>habit/HabitSkill.kt</code>、<code>habit/HabitSkillStore</code>、<code>habit/HabitProfile.kt</code>、<code>habit/HabitMemory.kt</code></td>
+<td>只保留 <code>HabitPrivacy</code>（隐私闸，memory 侧也要用）和 <code>HabitTerms</code>（免责声明）</td>
+</tr>
+<tr>
+<td>保留</td>
+<td><code>habit/HabitSkillBridge.kt</code></td>
+<td>回放通道合并到 <code>MemoryReplay</code>，Bridge 只留 <code>promptBlock</code> 或直接删</td>
+</tr>
+</tbody></table></div>
+<p><strong>关于「完成后清理流水账」</strong>：现状是保留 7 天（<code>KEEP_TRACES_DAYS = 7</code>）而不是立刻删。这是故意的 —— 出问题时要能回答"那一夜到底学了什么"。建议保留，代价是 1200 行上限（<code>RawTrace.MAX_ROWS</code>）自动裁剪。</p>
+<h3 id="2-5-单测钉子">2.5 单测钉子</h3>
+<div class="table-wrap"><table><thead><tr>
+<th>用例</th>
+<th>断言</th>
+</tr></thead><tbody>
+<tr>
+<td>适配器切分</td>
+<td>15 秒断档切两段；同秒内事件顺序不变</td>
+</tr>
+<tr>
+<td>无意图组</td>
+<td><code>source=user</code> 的组<strong>绝不</strong>产生 active 状态</td>
+</tr>
+<tr>
+<td>命名门槛</td>
+<td><code>origin=user</code> 且 <code>label=""</code> → <code>eligible=false</code></td>
+</tr>
+<tr>
+<td>suspect 恢复</td>
+<td>suspect + 当晚成功轨迹 → active</td>
+</tr>
+<tr>
+<td>suspect 报废</td>
+<td>suspect + 第二次失败 → revoked</td>
+</tr>
+<tr>
+<td>画像合并</td>
+<td>同一份 block 里不出现两段"习惯"</td>
+</tr>
+<tr>
+<td>关闭语义</td>
+<td><code>isMemoryEnabled=false</code> → <code>MemoryProfile.block()</code> 返回空串（钉住 bug 修复）</td>
+</tr>
+<tr>
+<td>迁移导入</td>
+<td>skills.dat 10 条 → action_memory 10 行，state 映射正确，重复导入不翻倍</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="三-板块二-赛博房间">三、板块二：赛博房间</h2>
+<h3 id="3-1-定位与入口">3.1 定位与入口</h3>
+<p>4 个 Tab 已满，<strong>不新增第 5 个 Tab</strong>（底部导航超过 4 个在单手操作下开始难按）。房间做成<strong>全屏页</strong>，两个入口：</p>
+<ul>
+<li>对话页（PersonaTab）顶部一条「门」——显示房间缩略 + <code>此刻：淡淡的雀跃</code>；</li>
+<li>首页快捷入口。</li>
+</ul>
+<p>进房间 = 沉浸模式（隐藏状态栏），退 = 返回键。</p>
+<h3 id="3-2-渲染分层">3.2 渲染分层</h3>
+<div class="code"><div class="code-lang">text</div><pre><code>┌─────────────────────────────────────┐
+│ 第 3 层  角色（含 Zzz / 跳跃 / 走向你）│  ← 最高，受 PAD + affinity 驱动
+├─────────────────────────────────────┤
+│ 第 2 层  家具（沙发 / 床 / 台灯 …）    │  ← Room 表驱动，用户可增删
+├─────────────────────────────────────┤
+│ 第 1 层  背景（墙 + 地板 + 窗 + 光晕）  │  ← 受 RoomTheme + 亮度/色温驱动
+└─────────────────────────────────────┘</code></pre></div>
+<p><strong>纯 Compose Canvas 绘制，不引入图片资源</strong>。理由：APK 已经 54MB，再塞一套美术素材（含多分辨率）至少 +8MB；而矢量形状 + 渐变对这个体量够用。后续想换美术风格，只需替换 <code>RoomPainter</code> 的绘制函数。</p>
+<h3 id="3-3-pad-房间的映射-纯函数-可单测">3.3 PAD → 房间的映射（纯函数，可单测）</h3>
+<p>新建 <code>room/RoomMood.kt</code>：</p>
+<div class="code"><div class="code-lang">kotlin</div><pre><code>data class RoomMood(
+    val light: Float,      // 0.3~1.0  环境亮度
+    val warmth: Float,     // -1~1     色温（负=冷蓝，正=暖橙）
+    val pose: Pose,        // LYING / SITTING / STANDING / HOPPING
+    val distance: Float,   // 0.78~1.0 缩放（好感低=离得远）
+    val zzz: Boolean,
+    val bubble: String?,   // 群聊中… / 等你说话
+)
+fun of(quick: PAD, slow: PAD, affinity: Int, busy: String?): RoomMood</code></pre></div>
+<p>映射规则（第一版，先跑一周看观感再调）：</p>
+<div class="table-wrap"><table><thead><tr>
+<th>情绪（取八分区）</th>
+<th>亮度</th>
+<th>色温</th>
+<th>姿态</th>
+</tr></thead><tbody>
+<tr>
+<td>犯困（A≤-0.30 且 P≥-0.20）</td>
+<td>0.35</td>
+<td>-0.2</td>
+<td>LYING + Zzz</td>
+</tr>
+<tr>
+<td>消沉（P&lt;-0.2, A&lt;0）</td>
+<td>0.40</td>
+<td>-0.4</td>
+<td>SITTING</td>
+</tr>
+<tr>
+<td>烦躁（P&lt;-0.2, A&gt;0）</td>
+<td>0.75</td>
+<td>+0.3</td>
+<td>STANDING（快步）</td>
+</tr>
+<tr>
+<td>雀跃（P&gt;0.4, A&gt;0.3）</td>
+<td>0.95</td>
+<td>+0.6</td>
+<td>HOPPING</td>
+</tr>
+<tr>
+<td>平静（贴原点）</td>
+<td>0.70</td>
+<td>0.0</td>
+<td>SITTING</td>
+</tr>
+</tbody></table></div>
+<ul>
+<li><strong>亮度同时受「当前时间」微调</strong>：凌晨整体压暗，但白天不因情绪压到 0.4 以下（否则像停电）。</li>
+<li><strong>距离 = 0.78 + affinity/100 × 0.22</strong>：好感 0 时角色退到房间深处（视觉上小 22%），好感 100 时走到你面前。</li>
+<li>所有变化走 <code>animateFloatAsState</code>，<code>tween(1200, FastOutSlowInEasing)</code>，呼吸用 <code>rememberInfiniteTransition</code>（周期 4s，scale 1.0↔1.015）。</li>
+</ul>
+<h3 id="3-4-自然语言装修">3.4 自然语言装修</h3>
+<p>链路：</p>
+<div class="code"><div class="code-lang">text</div><pre><code>用户：「加个沙发」
+  → CopilotEngine 识别为装修意图（新增 RoomIntent，走 LLM 判别）
+  → 模型只输出槽位 JSON：{"action":"add","kind":"sofa","slot":"left_wall"}
+  → RoomDecorator 校验：kind 在白名单内、slot 未被占用、道具数 &lt; 12
+  → RoomRepository.add(item) → Room Flow → UI 自动重组</code></pre></div>
+<p><strong>关键约束：模型不许给绝对坐标。</strong> 只能选「家具种类 + 位置槽位」，坐标由 <code>RoomLayout</code> 查表得出。让模型给 <code>x=137,y=402</code> 的结果是家具飘在窗户外、叠在角色身上，而且换分辨率全废。</p>
+<p>槽位表（第一版 6 个）：<code>left_wall / right_wall / center_floor / by_window / corner / on_desk</code>。</p>
+<h3 id="3-5-表结构-v10">3.5 表结构（v10）</h3>
+<div class="code"><div class="code-lang">kotlin</div><pre><code>@Entity(tableName = "room_item")
+data class RoomItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,              // sofa / bed / desk / lamp / plant / rug / poster
+    val slot: String,              // 6 个槽位之一
+    val tint: Int = 0,             // ARGB，0=用主题默认色
+    val scale: Float = 1f,
+    val flip: Boolean = false,
+    val note: String = "",         // 用户原话「加个沙发」，用于"她记得你添置过什么"
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "room_theme")
+data class RoomTheme(
+    @PrimaryKey val id: Int = 1,   // 单行表
+    val wall: Int,                 // ARGB
+    val floor: Int,
+    val window: Boolean = true,
+    val preset: String = "warm",   // warm / cool / night / plain
+    val updatedAt: Long = System.currentTimeMillis()
+)</code></pre></div>
+<p><code>room_item</code> 不需要 <code>layer</code> 列 —— 层次由 <code>kind</code> 决定（<code>RoomLayout</code> 里查表），因为用户永远不该关心"这盏灯在第几层"。</p>
+<h3 id="3-6-性能红线">3.6 性能红线</h3>
+<ul>
+<li>整个房间是一块 <code>Canvas</code>，不给每个家具建一个 Composable（12 个家具 × 每帧重组 = 掉帧）。</li>
+<li>动画状态集中在一个 <code>RoomFrame</code> 数据类里，用 <code>derivedStateOf</code> 合并，避免 PAD 每 2 秒轮询触发全树重组。</li>
+<li><code>PadRuntime.current()</code> 在 <code>LaunchedEffect</code> 里每 2 秒取一次即可，<strong>不要</strong>在 draw 里读。</li>
+</ul>
+<hr>
+<h2 id="四-板块三-qq2-自动化接入">四、板块三：QQ2 自动化接入</h2>
+<h3 id="4-1-最硬的一条-必须先确认-qq2-到底是什么">4.1 最硬的一条：必须先确认「QQ2」到底是什么</h3>
+<p>你写的是「带后缀的包名」。Android 上「分身/双开」有两种实现，包名表现不同：</p>
+<div class="table-wrap"><table><thead><tr>
+<th>实现方式</th>
+<th>包名</th>
+<th>区分手段</th>
+</tr></thead><tbody>
+<tr>
+<td>系统分身（MIUI/vivo/EMUI 的应用分身）</td>
+<td><strong>包名不变</strong> <code>com.tencent.mobileqq</code>，跑在 <code>userId=999</code>（或 10/10 等）</td>
+<td><code>StatusBarNotification.user.identifier</code></td>
+</tr>
+<tr>
+<td>第三方双开（LBE、VirtualXposed 等）</td>
+<td>包名加后缀，如 <code>com.tencent.mobileqq.clone</code></td>
+<td>包名本身</td>
+</tr>
+</tbody></table></div>
+<p>所以匹配逻辑必须<strong>两条都覆盖</strong>，且 <code>(pkg, userId)</code> 一起作为「实例标识」：</p>
+<div class="code"><div class="code-lang">kotlin</div><pre><code>// 不是简单的 `pkg == QQ`，也不是 startsWith
+fun isQqTarget(pkg: String, userId: Int): Boolean =
+    pkg in configuredPackages ||          // 用户显式填的（如 ...mobileqq.clone）
+    pkg == "com.tencent.mobileqq" &amp;&amp;
+        userId == configuredUserId        // 默认 0=主号，999=分身</code></pre></div>
+<p><strong>为什么要 userId 而不是只看包名</strong>：主号和你说的 QQ2 若包名相同、userId 不同，只按包名匹配会把主号的消息当成 QQ2 回，等于回错人。这是在真机上一定会遇到的坑。</p>
+<blockquote>落地第一步是<strong>真机验证</strong>：装上 QQ2、发一条消息、用 <code>adb shell dumpsys notification --noredact</code> 抓一条，确认 <code>pkg</code> 和 <code>user</code> 到底长什么样。<strong>在这条验证通过之前不写任何回复逻辑。</strong></blockquote>
+<h3 id="4-2-服务与权限">4.2 服务与权限</h3>
+<div class="code"><div class="code-lang">xml</div><pre><code>&lt;service
+    android:name=".qq.QqNotificationService"
+    android:exported="true"
+    android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"&gt;
+    &lt;intent-filter&gt;
+        &lt;action android:name="android.service.notification.NotificationListenerService" /&gt;
+    &lt;/intent-filter&gt;
+&lt;/service&gt;</code></pre></div>
+<p>授权需用户手动去系统设置开：<code>Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS</code>。设置页要有这一栏 + 实时状态（<code>NotificationManagerCompat.getEnabledListenerPackages</code>）。</p>
+<h3 id="4-3-解析-qq-用的不是标准-messagingstyle">4.3 解析：QQ 用的不是标准 MessagingStyle</h3>
+<p>这是成功率的关键。<strong>不要以为 <code>NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification()</code> 能拿到 QQ 的消息</strong> —— QQ 是自定义通知，走的是 <code>extras</code> 里的 <code>EXTRA_TITLE</code> / <code>EXTRA_TEXT</code> / <code>EXTRA_SUB_TEXT</code>。</p>
+<p>解析顺序（三级降级）：</p>
+<div class="code"><div class="code-lang">text</div><pre><code>① MessagingStyle（标准，微信/部分版本 QQ 支持）
+      → 拿 sender / text / timestamp
+② extras 的 EXTRA_TITLE + EXTRA_TEXT
+      → title 通常是「联系人/群名」，text 是「内容」或「内容: 摘要」
+③ 解析失败 → 只记一条「QQ 有新通知」的日志，不回复</code></pre></div>
+<p>抽取清单 + <code>Notification.Action[]</code>（找带 <code>RemoteInput</code> 的那个 action）。</p>
+<h3 id="4-4-防死循环-你标为-核心命脉-这里给四道闸">4.4 防死循环（你标为"核心命脉"，这里给四道闸）</h3>
+<p><strong>为什么会死循环</strong>：她回复 → QQ 弹「消息已发送」或对方秒回 → 通知再次触发 → 她又回。第二轮她回的对象可能是自己刚发的话。</p>
+<div class="table-wrap"><table><thead><tr>
+<th>闸</th>
+<th>规则</th>
+<th>实现</th>
+</tr></thead><tbody>
+<tr>
+<td>① 自发性过滤</td>
+<td>通知 <code>sender</code> == 自己在该会话的昵称（配置项）/ 或 extras 带 <code>isOwn</code> 标记</td>
+<td>直接丢</td>
+</tr>
+<tr>
+<td>② 内容指纹回环</td>
+<td>最近 60 秒内<strong>我们自己发出去</strong>的文本，做 <code>sha1(text.trim())</code> 存集合；新通知文本命中 → 丢</td>
+<td>内存 Set + 落库（重启后仍有效）</td>
+</tr>
+<tr>
+<td>③ 会话冷却</td>
+<td>同一 <code>(pkg,userId,conversationKey)</code> 15 秒内只回一次</td>
+<td>内存 Map</td>
+</tr>
+<tr>
+<td>④ 全局限流</td>
+<td>每分钟 ≤ 5 条、每小时 ≤ 30 条，超限只提示不回复</td>
+<td>滑动窗口计数</td>
+</tr>
+</tbody></table></div>
+<p>②必须<strong>持久化</strong>：手机重启后内存 Set 清空，如果 QQ 把历史通知重放一遍（某些 ROM 会），就会重复回复。</p>
+<h3 id="4-5-回复通道-优先无感-绝不盲点">4.5 回复通道：优先无感，绝不盲点</h3>
+<div class="code"><div class="code-lang">kotlin</div><pre><code>// 首选：RemoteInput 直填（不打开 QQ，不触发无障碍）
+val action = notification.actions.firstOrNull { it.remoteInputs?.isNotEmpty() == true }
+if (action != null) {
+    val intent = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val results = Bundle().apply { putCharSequence(RESULT_KEY, replyText) }
+    RemoteInput.addResultsToIntent(action.remoteInputs, intent, results)
+    action.actionIntent.send(context, 0, intent)   // 真正发出去
+}</code></pre></div>
+<p>降级链（每级失败才走下一级）：</p>
+<div class="code"><div class="code-lang">text</div><pre><code>RemoteInput 直填 → 失败
+  → 本地发一条「有新消息，建议这样回：…」的提示通知（点开跳 QQ 会话）→ 结束
+  → **不走无障碍点界面**（这是你明确否掉的，也是对的：QQ 界面结构随版本变，盲点等于随机点击）</code></pre></div>
+<p><code>RemoteInput</code> 的一个坑：<code>action.actionIntent</code> 若被系统判为「不安全」（<code>Notification.Action.getExtras()</code> 里没有 remote input 的语义），会抛 <code>SecurityException</code>，必须 catch 后降级，不能让异常冒到 Service。</p>
+<h3 id="4-6-房间联动">4.6 房间联动</h3>
+<p><code>QqReplyState</code> 单例持有 <code>@Volatile var busy: String?</code>（如「正在群聊中…」），房间读它显示气泡，3 秒后自动清。房间不该感知 QQ 的任何细节，只感知一个字符串。</p>
+<h3 id="4-7-表结构-v11">4.7 表结构（v11）</h3>
+<div class="code"><div class="code-lang">kotlin</div><pre><code>@Entity(tableName = "qq_reply_log")
+data class QqReplyLog(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conversationKey: String,   // pkg#userId#会话标题的 hash
+    val contentHash: String,       // sha1(回复文本)，防回环
+    val direction: String,         // out / in
+    val status: String,            // sent / fallback / skipped / failed
+    val at: Long = System.currentTimeMillis()
+)</code></pre></div>
+<p>只存 hash 不存正文 —— 聊天内容不进库。要排查时看 <code>status</code> 和 <code>at</code> 就够。</p>
+<h3 id="4-8-隐私与安全红线">4.8 隐私与安全红线</h3>
+<ol>
+<li><strong>默认关</strong>。需要用户显式开启 + 一个说明页（沿用 <code>HabitTerms</code> 的模式，但不必 20 秒，10 秒够）。</li>
+<li><strong>白名单会话</strong>：只回用户勾选的联系人/群；默认空 = 一条都不回。</li>
+<li><strong>内容闸</strong>：命中「验证码 / 转账 / 红包 / 收款 / 银行卡 / 密码 / 身份证」→ 只提示不回复。</li>
+<li><strong>不截图</strong>：整个 QQ 链路不调用 <code>ScreenCapture</code>。</li>
+<li><strong>可溯源</strong>：每条自动回复在对话历史里标注「（自动回复）」，用户能看见她替你说了什么。</li>
+</ol>
+<hr>
+<h2 id="五-room-表结构总表">五、Room 表结构总表</h2>
+<div class="table-wrap"><table><thead><tr>
+<th>版本</th>
+<th>表</th>
+<th>类型</th>
+<th>说明</th>
+</tr></thead><tbody>
+<tr>
+<td>v9（现状）</td>
+<td>12 张</td>
+<td>—</td>
+<td>最后一张 <code>pad_state</code></td>
+</tr>
+<tr>
+<td><strong>v10</strong></td>
+<td><code>action_memory</code></td>
+<td>改</td>
+<td>+<code>origin</code> / +<code>label</code> / +<code>coverage</code> / 状态加 <code>suspect</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>intent_tip</code></td>
+<td>改</td>
+<td>+<code>origin</code>（区分来自 agent 还是用户手动）</td>
+</tr>
+<tr>
+<td><strong>v11</strong></td>
+<td><code>room_item</code></td>
+<td>新</td>
+<td>家具实例（kind + slot + tint）</td>
+</tr>
+<tr>
+<td></td>
+<td><code>room_theme</code></td>
+<td>新</td>
+<td>单行主题（墙/地/窗/预设）</td>
+</tr>
+<tr>
+<td><strong>v12</strong></td>
+<td><code>qq_reply_log</code></td>
+<td>新</td>
+<td>回复审计 + 防回环 hash</td>
+</tr>
+</tbody></table></div>
+<p><strong>三条铁律</strong>（沿用 0.9.4 起的规矩）：</p>
+<ol>
+<li>每加一版实体必须补一条 <code>MIGRATION_x_y</code>，<strong>没有 destructive fallback</strong>；</li>
+<li><code>ALTER TABLE ADD COLUMN ... DEFAULT x</code> 必须配 <code>@ColumnInfo(defaultValue = "x")</code>，字符串写 <code>"''"</code>；</li>
+<li>改完跑 <code>tools/check_migration.py &lt;old&gt; &lt;new&gt;</code>，与 <code>app/schemas/x.json</code> 逐列比对。</li>
+</ol>
+<p><strong>分批版本号</strong>（建议）：</p>
+<div class="table-wrap"><table><thead><tr>
+<th>批次</th>
+<th>版本</th>
+<th>内容</th>
+</tr></thead><tbody>
+<tr>
+<td>A</td>
+<td>0.10.0</td>
+<td>板块一（闭环合并）+ v10 迁移</td>
+</tr>
+<tr>
+<td>B</td>
+<td>0.10.1</td>
+<td>板块二（房间渲染 + PAD 驱动）+ v11 迁移</td>
+</tr>
+<tr>
+<td>C</td>
+<td>0.10.2</td>
+<td>板块二（自然语言装修）</td>
+</tr>
+<tr>
+<td>D</td>
+<td>0.10.3</td>
+<td>板块三（监听 + 防循环 + RemoteInput）+ v12 迁移</td>
+</tr>
+<tr>
+<td>E</td>
+<td>0.10.4</td>
+<td>板块三（白名单 + 房间联动 + 收尾）</td>
+</tr>
+</tbody></table></div>
+<blockquote><code>VERSION_RULES.md</code> 规定 minor 必须用户明说。上面按 0.10.x 编排是建议，你要 0.9.16 起头也行，说一声我改。</blockquote>
+<hr>
+<h2 id="六-为什么这个顺序">六、为什么这个顺序</h2>
+<div class="code"><div class="code-lang">text</div><pre><code>板块一（闭环） → 板块二（房间） → 板块三（QQ）</code></pre></div>
+<p>三条理由：</p>
+<ol>
+<li><strong>板块一是地基</strong>。房间要显示"她最近学会了什么"、QQ 要判断"这条消息要不要让她自己回"，都得先有统一的记忆与决策入口。先建房间再合记忆，等于在沙上盖楼。</li>
+<li><strong>板块二风险最低、反馈最快</strong>。纯 UI + 两张表，出问题只影响一个页面，不影响任务执行与数据。放在中间正好当"高强度改动后的喘息"。</li>
+<li><strong>板块三风险最高</strong>。通知监听一旦误判，表现是「她替你回了不该回的人」，这是<strong>社交事故</strong>，不可回滚。所以放最后，且必须先做批次 0 的真机验证。</li>
+</ol>
+<p>另外：板块二和板块三在代码上几乎不交叉（除了一个气泡字符串），可以并行；但为了避免一次改太多、出错难定位，还是串行。</p>
+<hr>
+<h2 id="七-需要你拍板的-5-件事">七、需要你拍板的 5 件事</h2>
+<div class="table-wrap"><table><thead><tr>
+<th>#</th>
+<th>问题</th>
+<th>我的建议</th>
+</tr></thead><tbody>
+<tr>
+<td>1</td>
+<td>回放失败单次就作废，还是加 <code>suspect</code> 中间态？</td>
+<td><strong>加 suspect</strong>（见 0.3），单次即不拦截，但不永久作废</td>
+</tr>
+<tr>
+<td>2</td>
+<td>手动路径的「收下并命名」环节要不要保留？</td>
+<td><strong>保留</strong>。无意图数据自动转正 = 会点错</td>
+</tr>
+<tr>
+<td>3</td>
+<td>房间放独立页，还是塞进对话页顶部？</td>
+<td><strong>独立全屏页</strong>，对话页顶部放入口缩略</td>
+</tr>
+<tr>
+<td>4</td>
+<td>装修的家具种类，第一版放几种？</td>
+<td><strong>7 种</strong>（沙发/床/书桌/台灯/绿植/地毯/挂画），够搭出差异，不至于选不过来</td>
+</tr>
+<tr>
+<td>5</td>
+<td>总版本号用 0.10.0 还是 0.9.16？</td>
+<td><strong>0.10.0</strong>。三个板块 = minor 级改动，0.9.16 patch 号撑不住</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="八-风险清单">八、风险清单</h2>
+<div class="table-wrap"><table><thead><tr>
+<th>风险</th>
+<th>触发场景</th>
+<th>对策</th>
+</tr></thead><tbody>
+<tr>
+<td>老 habit 数据迁移丢</td>
+<td><code>skills.dat</code> 格式与预期不符</td>
+<td>导入器逐行容错，坏行跳过；原目录改名不删，可回滚</td>
+</tr>
+<tr>
+<td>两套画像合并后提示词变短/变长</td>
+<td>口径不同</td>
+<td>合并后<strong>锁定字数上限 420 字</strong>（沿用 habit 的现成常量），超了截断</td>
+</tr>
+<tr>
+<td>房间掉帧</td>
+<td>低端机 + 12 家具</td>
+<td>家具上限 12；<code>Canvas</code> 单节点；动画只在 PAD 变化时重启</td>
+</tr>
+<tr>
+<td>QQ 分身包名判断错</td>
+<td>未做真机验证</td>
+<td><strong>批次 0 先抓 dumpsys</strong>，验证通过才写回复逻辑</td>
+</tr>
+<tr>
+<td>RemoteInput 在 QQ 上不生效</td>
+<td>QQ 未声明 remote input</td>
+<td>降级为提示通知，不做无障碍盲点</td>
+</tr>
+<tr>
+<td>通知监听被杀</td>
+<td>国产 ROM</td>
+<td>前台服务已在，加 <code>onListenerDisconnected</code> 自动 <code>requestRebind</code></td>
+</tr>
+<tr>
+<td>绕过记忆开关</td>
+<td>关开关后 <code>MemoryProfile</code> 仍注入</td>
+<td>本次修掉（2.4 已列）</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="九-下一步">九、下一步</h2>
+<p>你确认这份蓝图（尤其第七节 5 个拍板项）后，我从<strong>批次 A</strong> 开始：</p>
+<ol>
+<li><code>MIGRATION_9_10</code> + 实体改字段；</li>
+<li><code>AccessibilityTraceAdapter</code> + <code>LegacyHabitImporter</code>；</li>
+<li><code>MemoryConsolidator</code> 分流 + <code>suspect</code> 状态机；</li>
+<li>提示词合并 + 关开关 bug 修复；</li>
+<li>单测（8 条新钉子）全绿；</li>
+<li>报告改动点与日志样例。</li>
+</ol>
+<p>批次 A 不碰 UI 视觉（只管设置页那一块的功能改造），出问题能干净回滚到 0.9.15。</p>
+</main>
+</body>
+</html>

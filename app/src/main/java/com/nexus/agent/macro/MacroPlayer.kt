@@ -53,6 +53,25 @@ object MacroPlayer {
 
     val isPlaying: Boolean get() = playing
 
+    /**
+     * 可中断等待（0.9.36）。
+     *
+     * 以前步间等待直接 `delay(step.delayAfterMs)`：一旦进去，[stop] 只把标志位置 true，
+     * 协程还在 delay 里睡着，`cancel` 要等满整段。步间等待被设成 30s 时就等 30s，
+     * 而协议给 `cancel` 的预算是 2000ms / 上限 5000ms —— 等满就是 TIMEOUT，
+     * 客户端会以为「停了」，其实还在点。
+     *
+     * 切成 100ms 一片，每片醒来看一次标志位。代价只是每秒多醒 10 次。
+     */
+    private suspend fun waitInterruptible(ms: Long) {
+        var left = ms
+        while (left > 0 && !stopRequested) {
+            val slice = if (left > 100L) 100L else left
+            delay(slice)
+            left -= slice
+        }
+    }
+
     /** 请求停止 */
     fun stop() {
         stopRequested = true
@@ -95,7 +114,7 @@ object MacroPlayer {
                 if (current != macro.targetPackage) {
                     Log.i(TAG, "当前前台 $current 与目标 ${macro.targetPackage} 不匹配，先启动目标应用")
                     openApp(macro.targetPackage)
-                    delay(3000)
+                    waitInterruptible(3000)
                 }
             }
 
@@ -136,7 +155,7 @@ object MacroPlayer {
                 }
 
                 if (step.delayAfterMs > 0 && !stopRequested) {
-                    delay(step.delayAfterMs)
+                    waitInterruptible(step.delayAfterMs)
                 }
             }
         } finally {
@@ -195,7 +214,7 @@ object MacroPlayer {
             }
             StepType.WAIT -> {
                 val ms = (p["ms"] as? Number)?.toLong() ?: 500L
-                delay(ms)
+                waitInterruptible(ms)
                 true
             }
             StepType.SCREENSHOT, StepType.CONDITION -> {
@@ -209,7 +228,7 @@ object MacroPlayer {
                 if (pkg.isEmpty()) return false
                 if (!openApp(pkg)) return false
                 // 应用冷启动要时间，窗口没起来就找控件必然找不到
-                delay(1200)
+                waitInterruptible(1200)
                 true
             }
         }

@@ -30,7 +30,7 @@ class ActionLedger(
     private val bootId: String,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val ttlMs: Long = MplProtocol.LEDGER_TTL_MS,
-    private val maxEntries: Int = 64
+    private val maxEntries: Int = 256
 ) {
 
     interface Store {
