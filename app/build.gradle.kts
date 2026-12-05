@@ -8,6 +8,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+/**
+ * 沙盒构建（`-Pluna.sandbox=true`）。
+ *
+ * 用途：在 x86_64/arm64 模拟器里跑**控制面**（MPL 桥、无障碍、宏回放），采集动作数据。
+ * 做法：不打包任何 `.so`、不跑 CMake。控制面是纯 Kotlin，不依赖原生库
+ * （视觉/语音才依赖，见 tools/avd/README 的取舍说明）。
+ *
+ * **不传这个属性时，构建行为与原来完全一致**——正式包仍然只有 arm64-v8a。
+ */
+val lunaSandbox = (providers.gradleProperty("luna.sandbox").orNull ?: "false").toBoolean()
+
 android {
     namespace = "com.nexus.agent"
     compileSdk = 36
@@ -25,12 +36,15 @@ android {
         versionCode = 135
         versionName = "0.9.37"
 
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
-        externalNativeBuild {
-            cmake {
-                cppFlags += "-std=c++11"
+        // 沙盒构建不限制 ABI（且不打包 so），正式构建仍只出 arm64-v8a
+        if (!lunaSandbox) {
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
+            externalNativeBuild {
+                cmake {
+                    cppFlags += "-std=c++11"
+                }
             }
         }
     }
@@ -97,10 +111,22 @@ android {
         aidl = true
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.30.5"
+    // CMakeLists 里的 IMPORTED_LOCATION 写死指向 jniLibs/arm64-v8a 的 ELF。
+    // 沙盒构建若照跑，会为 x86_64 编译却链接 arm64 的 so —— 链接器直接报 incompatible。
+    // 所以沙盒必须整块跳过，不是"编译完再过滤"。
+    if (!lunaSandbox) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.30.5"
+            }
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            // 沙盒包不携带任何 so：APK 里没有 lib/ 目录，任何 ABI 都能装
+            if (lunaSandbox) jniLibs.setSrcDirs(emptyList<String>())
         }
     }
 

@@ -1,0 +1,19 @@
+{
+  "id": "sys_settings_nav",
+  "name": "系统设置两级进出（第 1 档，验证 open_app + 返回 + 指纹变化）",
+  "tier": 1,
+  "pkg": "com.android.settings",
+  "note": "模拟器默认 en-US，文字按英文写。切了中文系统语言必须同步改这里，否则 click_text 会一路 TARGET_NOT_FOUND —— 那不是 bug，是剧本没跟着环境走。",
+  "expect": {
+    "screenContains": ["Settings"],
+    "maxStep": 5
+  },
+  "steps": [
+    { "action": "open_app", "args": { "pkg": "com.android.settings" } },
+    { "action": "read_screen", "args": { "maxChars": 1500 } },
+    { "action": "click_text", "args": { "text": "Network & internet" } },
+    { "action": "read_screen", "args": { "maxChars": 1500 } },
+    { "action": "click_text", "args": { "text": "Internet" } },
+    { "action": "read_screen", "args": { "maxChars": 1500 } }
+  ]
+}

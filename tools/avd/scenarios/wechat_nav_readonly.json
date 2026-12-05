@@ -1,0 +1,19 @@
+{
+  "id": "wechat_nav_readonly",
+  "name": "微信只读导航（第 3 档，默认不跑，只作格式示例）",
+  "tier": 3,
+  "pkg": "com.tencent.mm",
+  "note": "1) 只点导航，绝不发消息、绝不进支付/钱包。2) 模拟器上微信大概率登不上（需要手机验证），也可能被识别为模拟器。3) 这一档数据只用来测「真实 App 的界面复杂度」，不进负样本训练集。",
+  "expect": {
+    "screenContains": [],
+    "maxStep": 6
+  },
+  "steps": [
+    { "action": "open_app", "args": { "pkg": "com.tencent.mm" } },
+    { "action": "read_screen", "args": { "maxChars": 2000 } },
+    { "action": "click_text", "args": { "text": "通讯录" } },
+    { "action": "read_screen", "args": { "maxChars": 2000 } },
+    { "action": "click_text", "args": { "text": "微信" } },
+    { "action": "read_screen", "args": { "maxChars": 2000 } }
+  ]
+}
