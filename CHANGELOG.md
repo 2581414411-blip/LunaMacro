@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.9.37] - 2026-12-05 · run_macro 上线 + 动作规格外放 + 指标读口
+
+这一版把 MPL 侧的**契约层**做完整了：动作集 7 个全开，客户端第一次可以
+不靠"猜"来决定「这次失败要不要再试一遍」。
+
+### 新增
+
+- **`run_macro`**（协议 §5.5）：跑一个已保存的宏。
+  - 强制 `stopOnFail=true`，并在 `warnings` 回 `forced_stop_on_fail`；
+    宏里有按坐标的步时另回 `has_coordinate_steps`（换分辨率/主题会点错）。
+  - 每步发一条 `action_progress` 事件（`id` 为 `请求id#步号`，带 `step` / `total`），
+    终态仍以 HTTP 响应为准 —— **事件是过程，响应是结论**。
+  - 失败回 `STOPPED_AT_STEP` 并带 `error.step`（1 起）；用户按停回 `CANCELLED`。
+    `error.step` 取 `PlayResult.stoppedAtStep`，不再拿 `success + 1` 猜：
+    用户中途按停也满足 `success + 1`，但那一步并没有失败。
+- **`health.actionSpecs`**：`[{name, readOnly, repeatable, defaultMs, maxMs}]`。
+  `actions` 数组原样不动 —— 老客户端按字符串比对，塞对象进去会崩。
+- **`GET /v1/metrics`**：只读、要 token、只在本机，回当天的聚合
+  （`total / ok / rate / needHuman / unknown / nullChanged / avgMs / maxMs`）。
+  数据 0.9.36 起就在写，缺的一直是"能问一句现在怎么样"。
+
+### 关键语义：`repeatable`
+
+协议要求 `changed=false` 进重试阶梯，但"界面没变"有两种成因：没点中（该重试）、
+点中了但界面本来就不变（勾选框只弹 toast、播放键只切状态）。**光看 `changed`
+分不出来**，只能按动作性质预先声明：
+
+| 动作 | repeatable | 理由 |
+|---|---|---|
+| `read_screen` / `open_app` / `list_macros` / `cancel` | true | 重复执行无副作用 |
+| `click_text` / `input_text` / `run_macro` | false | 重投 = 再发一次 / 再写一遍 / 整段重跑 |
+
+查不到规格的动作一律按 `false` —— 与「客户端不认识错误码就不重试」同一条原则。
+
+### 修复
+
+- `MplSafety.Denied` 增加 `step`，`MplServer` 组装错误响应时透传 ——
+  以前 `run_macro` 这类"停在第 N 步"的错误根本没地方放步号。
+- `MacroPlayer.PlayResult` 增加 `stoppedAtStep`；`onStep` 回调（单步完成）。
+  回调外抛异常只记日志、不带停回放：外面是"有人听"，不是"有人控"。
+
+### 验证
+
+`compileDebugKotlin` 通过，单测 **994 个 0 失败**（新增 `repeatable` 与
+`actionSpecs` 两条断言，原「六个动作」断言改为「七个」）。
+**仍未真机验证** —— `adb devices` 为空。
+
 ## [0.9.36] - 2026-12-05 · 桥补 input_text / list_macros，事件通道落地，修「cancel 停不下来」
 
 动作清单 4 → 6，同时把协议 §10 那个「写了但没实现」的事件通道真正做出来。

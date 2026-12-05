@@ -343,6 +343,13 @@ object MplServer {
                 reply(200, healthJson(ctx))
             }
 
+            // 指标读口（0.9.37）：数据 0.9.36 就在写，缺的是"能问一句现在怎么样"。
+            // 只读、要 token、只在本机 —— 与整条桥同一条边界
+            method == "GET" && path == "/v1/metrics" -> {
+                if (!authorized(ctx, headers)) return reply(401, MplProtocol.authFailJson())
+                reply(200, metricsJson(ctx))
+            }
+
             method == "POST" && path == "/v1/action" -> {
                 if (!authorized(ctx, headers)) return reply(401, MplProtocol.authFailJson())
                 val len = headers["content-length"]?.toIntOrNull() ?: 0
@@ -558,6 +565,7 @@ object MplServer {
             Exec(
                 MplProtocol.errJson(
                     req.id, System.currentTimeMillis() - start, e.code, e.message,
+                    step = e.step,
                     retryAfterMs = e.retryAfterMs, reason = e.reason,
                     // NEED_HUMAN 的人话走 data.stuckAt（协议 v1.2）：error.code 是唯一权威，
                     // 再往 error.message 里塞一句给人看的话，客户端就要在两个来源里挑
@@ -657,6 +665,9 @@ object MplServer {
             // 未投递事件条数：排查「对方没收到」时第一个该看的数
             put("eventsPending", MplEvents.pendingCount())
             put("actions", JSONArray().also { arr -> MplProtocol.actions().forEach { arr.put(it) } })
+            // 0.9.37：每个动作的只读/可重投/超时，让客户端自己判「这次能不能再试一遍」
+            // 而不是按动作名硬编码一张表（那张表一定会跟上位实现走失）
+            put("actionSpecs", MplProtocol.actionSpecsJson())
             put(
                 "limits",
                 JSONObject().apply {
@@ -670,6 +681,19 @@ object MplServer {
     private fun versionName(ctx: Context): String = runCatching {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
     }.getOrDefault("?")
+
+    /**
+     * `GET /v1/metrics`（0.9.37）。
+     *
+     * 只报**当天**的聚合：跨天比没有意义（换了 App、换了用法），也会让
+     * 「最近变好还是变坏」这件事变钝。要看趋势就让对端自己按天取。
+     */
+    fun metricsJson(ctx: Context): String = JSONObject().apply {
+        put("v", MplProtocol.VERSION)
+        put("day", MplMetrics.today())
+        put("ts", System.currentTimeMillis())
+        put("actions", MplMetrics.snapshot())
+    }.toString()
 
     // ---------------------------------------------------------------- 账本
 

@@ -10,6 +10,7 @@ import com.nexus.agent.agent.tools.OpenAppTool
 import com.nexus.agent.agent.tools.ToolSupport
 import com.nexus.agent.copilot.CopilotEngine
 import com.nexus.agent.macro.MacroPlayer
+import com.nexus.agent.macro.MacroStep
 import com.nexus.agent.macro.MacroStore
 import com.nexus.agent.macro.StepType
 import com.nexus.agent.memory.ScreenFingerprint
@@ -48,6 +49,7 @@ object MplActionRouter {
         "click_text" -> clickText(ctx, req)
         "input_text" -> inputText(ctx, req)
         "list_macros" -> listMacros()
+        "run_macro" -> runMacro(ctx, req)
         "cancel" -> cancel()
         else -> throw MplSafety.Denied(
             MplProtocol.Code.UNKNOWN_ACTION,
@@ -452,6 +454,139 @@ object MplActionRouter {
         result.contains("剪贴板") -> "clipboard_paste"
         result.contains("键注入") -> "shell_input"
         else -> "unknown"
+    }
+
+    // ---------------------------------------------------------------- run_macro
+
+    /**
+     * 跑一个已保存的宏（0.9.37）。
+     *
+     * ## 强制 `stopOnFail = true`
+     *
+     * 协议 §5.5 写死的：MPL 来源的宏**一律遇错即停**，并在 `warnings` 回
+     * `forced_stop_on_fail`。理由不是保守，而是责任 —— 游戏脚本「错一步继续打」
+     * 的代价是一局游戏，日程/表单类宏「错一步继续点」的代价是点进别的按钮。
+     *
+     * ## 进度走 18081，不走响应
+     *
+     * 60 秒的宏不可能等 HTTP 回来才知道进展。每步发一条 `action_progress`，
+     * 终态仍以 HTTP 响应为准 —— 事件是"过程"，响应是"结论"，两者不能互相替代。
+     *
+     * ## 失败时 `error.step`
+     *
+     * 用 [MacroPlayer.PlayResult.stoppedAtStep]，不用 `success + 1` 去猜：
+     * 用户中途按停也满足 `success + 1`，但那一步并没有失败。
+     */
+    private suspend fun runMacro(ctx: Context, req: MplProtocol.Request): Outcome {
+        val macroId = req.args["macroId"]?.toString()?.trim().orEmpty()
+        if (macroId.isEmpty()) {
+            throw MplSafety.Denied(MplProtocol.Code.TARGET_NOT_FOUND, "缺少 macroId（先用 list_macros 取）")
+        }
+
+        val macro = withContext(Dispatchers.IO) { MacroStore.load(macroId) }
+            ?: throw MplSafety.Denied(
+                MplProtocol.Code.TARGET_NOT_FOUND,
+                "没有 id 为「$macroId」的宏（先用 list_macros 看当前有哪些）"
+            )
+        if (macro.steps.isEmpty()) {
+            throw MplSafety.Denied(
+                MplProtocol.Code.TARGET_NOT_FOUND,
+                "宏「${macro.name}」里一步都没有"
+            )
+        }
+
+        val fg = NexusAccessibilityService.currentForegroundPackage()
+        MplSafety.requiresHuman(ctx, fg)?.let { why ->
+            throw MplSafety.Denied(
+                MplProtocol.Code.NEED_HUMAN, why, reason = "system_ui", stuckAt = why
+            )
+        }
+
+        val total = macro.steps.size
+
+        // 宏里有按坐标点的步：换分辨率/主题就点错，必须在响应里明确提示
+        val coordinateSteps = macro.steps.count {
+            it.type == StepType.TAP || it.type == StepType.LONG_PRESS ||
+                it.type == StepType.SWIPE || it.type == StepType.MULTI_TOUCH
+        }
+        val warnings = buildList {
+            add("forced_stop_on_fail")
+            // 与协议 §6 的 warnings 取值表逐字一致：多一个字就是新取值，
+            // 客户端按字符串比对会漏掉
+            if (coordinateSteps > 0) add("contains_coordinate_steps")
+        }
+
+        MacroPlayer.onStep = { index, tot, step, ok ->
+            // 事件队列上限 50 条，长宏的早期进度会被挤掉 —— 这是有意的：
+            // 进度事件的价值在「最近走到哪」，不在「完整流水」
+            MplEvents.emit(
+                ctx = ctx,
+                id = "${req.id}#$index",
+                type = "action_progress",
+                action = "run_macro",
+                summary = stepSummary(index, tot, step, ok),
+                ok = ok,
+                code = if (ok) null else MplProtocol.Code.STOPPED_AT_STEP,
+                step = index,
+                total = tot
+            )
+        }
+
+        val result = try {
+            MacroPlayer.play(macro, stopOnFail = true)
+        } finally {
+            // 全局单值回调：不置空，下一次任何人的回放都会往这个已结束的请求里发进度
+            MacroPlayer.onStep = null
+        }
+
+        Log.i(TAG, "run_macro「${macro.name}」${result.summary()}")
+
+        // 用户按停 → CANCELLED；某步失败 → STOPPED_AT_STEP 带步号。
+        // 两者都不能重试，但客户端给的文案不一样（一个说"停了"，一个说"这步不行"）
+        if (result.aborted) {
+            val cancelled = result.abortedReason?.contains("停止") == true
+            throw MplSafety.Denied(
+                code = if (cancelled) MplProtocol.Code.CANCELLED else MplProtocol.Code.STOPPED_AT_STEP,
+                message = result.summary(),
+                step = result.stoppedAtStep
+            )
+        }
+        if (result.failed > 0) {
+            // 理论上 stopOnFail=true 时不会走到这（失败就 abort），留着兜底：
+            // 万一以后放过 stopOnFail=false，也不能报成功
+            throw MplSafety.Denied(
+                MplProtocol.Code.STOPPED_AT_STEP, result.summary(), step = result.stoppedAtStep
+            )
+        }
+
+        return Outcome(
+            JSONObject().apply {
+                put("macroId", macro.id)
+                put("name", macro.name)
+                put("total", result.total)
+                put("success", result.success)
+                put("failed", result.failed)
+                put("coordinateSteps", coordinateSteps)
+                put("elapsedMs", result.elapsedMs)
+            },
+            warnings
+        )
+    }
+
+    /** 进度事件里给人看的一句话。**不含坐标**（坐标对排查有用，对外没意义且泄露屏幕尺寸） */
+    private fun stepSummary(index: Int, total: Int, step: MacroStep, ok: Boolean): String {
+        val what = when (step.type) {
+            StepType.TAP -> "点击"
+            StepType.LONG_PRESS -> "长按"
+            StepType.SWIPE -> "滑动"
+            StepType.MULTI_TOUCH -> "多指操作"
+            StepType.WAIT -> "等待"
+            StepType.SCREENSHOT -> "截图"
+            StepType.CONDITION -> "条件判断"
+            StepType.CLICK_TEXT -> "点击「${step.params["text"] ?: "?"}」"
+            StepType.OPEN_APP -> "打开「${step.params["pkg"] ?: "?"}」"
+        }
+        return "第 $index/$total 步：$what" + if (ok) "" else "，没成功"
     }
 
     // ---------------------------------------------------------------- cancel

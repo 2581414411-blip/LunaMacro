@@ -55,6 +55,9 @@ object MplMetrics {
     private fun dayKey(now: Long = System.currentTimeMillis()): String =
         SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(now))
 
+    /** 当天键（给 `GET /v1/metrics` 用：让对端知道这份聚合覆盖哪一天） */
+    fun today(): String = dayKey()
+
     private fun fileOf(ctx: Context, day: String) = File(ctx.filesDir, "mpl_metrics-$day.jsonl")
 
     /**

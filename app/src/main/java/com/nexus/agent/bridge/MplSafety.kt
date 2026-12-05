@@ -32,7 +32,9 @@ object MplSafety {
         override val message: String,
         val reason: String? = null,
         val retryAfterMs: Long? = null,
-        val stuckAt: String? = null
+        val stuckAt: String? = null,
+        /** 协议 §5.5：`run_macro` 停在哪一步（1 起）；其余动作不用 */
+        val step: Int? = null
     ) : Exception(message)
 
     /** action → 宏月工具名。0.9.31 只开到 open_app，其余为 0.9.32 预留 */

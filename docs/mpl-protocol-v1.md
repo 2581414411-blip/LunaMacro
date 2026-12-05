@@ -5,7 +5,7 @@
 > 冻结范围：**信封 + 错误码语义 + 鉴权约定 + health/event 字段**。动作取值清单不冻结（靠 `health.actions` 协商）。
 > 变更规则：任何字段改名 / 语义变化 → `v: 2`；纯新增字段 → 留 v1，双方必须忽略未知字段。
 > 校验方式：本文件在两个仓库中逐字节相同，各 README 记 `sha256`。不一致即表示有一方未同步。
-> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v1.2`（2026-11-29）落地 `changed` 三态、settle 常量、`NEED_HUMAN`、`cancel`，见 §5.3 / §5.7 / §6.1。`v1.3`（2026-12-05）开放 `input_text` / `list_macros`，补 `index`、`busyReason`、`eventsPending`，见 §5.4 / §5.6 / §9 / §10。三版 `v` 均为 `1`（都是加法）。
+> 修订：`v1.1`（2026-11-22）新增可选字段 `sentAt`，见 §4.1。`v1.2`（2026-11-29）落地 `changed` 三态、settle 常量、`NEED_HUMAN`、`cancel`，见 §5.3 / §5.7 / §6.1。`v1.3`（2026-12-05）开放 `input_text` / `list_macros`，补 `index`、`busyReason`、`eventsPending`，见 §5.4 / §5.6 / §9 / §10。`v1.4`（2026-12-05）开放 `run_macro`、新增 `health.actionSpecs`（含 `repeatable`）与 `GET /v1/metrics`，见 §5.5 / §9 / §9.1。四版 `v` 均为 `1`（都是加法）。
 
 ---
 
@@ -168,7 +168,7 @@ MPL  → GET /v1/health   （带 token）200                            ← 配�
 | `click_text` | `{text, index?: 0}` | caution | 8000 / 12000 | 0.9.35 |
 | `cancel` | `{}` | safe | 2000 / 5000 | 0.9.35 |
 | `input_text` | `{text, target?, index?}` | caution | 8000 / 12000 | 0.9.36 |
-| `run_macro` | `{macroId}` | caution | 60000 / 120000 | 待定 |
+| `run_macro` | `{macroId}` | caution | 60000 / 120000 | 0.9.37 |
 | `list_macros` | `{}` | safe | 3000 / 5000 | 0.9.36 |
 
 > `click_text` 的默认超时从 5000 提到 8000：v1.2 起它自带 settle（上限 800ms）+ 前后两次读树。
@@ -404,7 +404,7 @@ changed = 包名变了 ? true
 {
   "v": 1,
   "app": "LunaMacro",
-  "version": "0.9.36",
+  "version": "0.9.37",
   "port": 18080,
   "ts": 1795300000000,
   "ready": true,
@@ -417,7 +417,11 @@ changed = 包名变了 ? true
   "busy": false,
   "busyReason": null,
   "eventsPending": 0,
-  "actions": ["read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel"],
+  "actions": ["read_screen", "open_app", "click_text", "input_text", "list_macros", "run_macro", "cancel"],
+  "actionSpecs": [
+    { "name": "read_screen", "readOnly": true, "repeatable": true, "defaultMs": 3000, "maxMs": 5000 },
+    { "name": "click_text", "readOnly": false, "repeatable": false, "defaultMs": 8000, "maxMs": 12000 }
+  ],
   "limits": { "defaultTimeoutMs": 15000, "maxTimeoutMs": 120000 }
 }
 ```
@@ -431,8 +435,50 @@ changed = 包名变了 ? true
 | `busy` | 与 `BUSY` 错误码同源，**包含桥自身正在执行的动作** |
 | `busyReason` | `bridge` / `macro` / `copilot` / `null` —— 决定该等（copilot）还是该发 `cancel`（macro / bridge） |
 | `eventsPending` | 未投递事件条数（0 ~ 50）。对方一直收不到事件时，先看这个数 |
+| `actionSpecs` | v1.4 新增。每个**已开放**动作的 `{name, readOnly, repeatable, defaultMs, maxMs}` |
 
 客户端缓存 `health` 不超过 30 秒，并在 `injection=none` 时**强制刷新一次**再放弃。
+
+### 9.1 `actionSpecs.repeatable` —— 什么时候允许自动重投
+
+`changed=false` 有两种成因，**从响应里分不出来**：
+
+1. 没点中（该重试）；
+2. 点中了，但这个界面本来就不会变（勾选框只弹 toast、播放键只切状态）——
+   再点一次就是把状态切回去。
+
+所以只能按动作性质预先声明：
+
+| 动作 | `repeatable` | 理由 |
+|---|---|---|
+| `read_screen` / `open_app` / `list_macros` / `cancel` | `true` | 重复执行不会把状态推到别处 |
+| `click_text` / `input_text` / `run_macro` | `false` | 重投 = 再发一次 / 再写一遍 / 整段重跑 |
+
+规则：**只有 `repeatable=true` 才允许因 `changed=false` 自动重投**；`repeatable=false` 的动作
+失败后由客户端改走"重新规划"这条路，而不是"再调一次"。查不到规格的动作按 `false` 处理 ——
+与「不认识错误码就不重试」是同一条原则。
+
+> `readOnly` 的语义是「**不受忙闸限制**」，不是「只读安全」。`open_app` 的 `readOnly=true`
+> 就是因为边看边启动必须能做；它仍然会改变前台。
+
+### 9.2 `GET /v1/metrics`（需 token，v1.4 新增）
+
+```json
+{
+  "v": 1,
+  "day": "20261205",
+  "ts": 1795300000000,
+  "actions": {
+    "click_text": { "total": 120, "ok": 111, "rate": 0.925, "needHuman": 2,
+                    "unknown": 1, "nullChanged": 3, "avgMs": 640, "maxMs": 1900 }
+  }
+}
+```
+
+- 只读、要 token、只绑 loopback；与整条桥同一条边界。
+- 只报**当天**聚合。跨天比没有意义（换了 App、换了用法），也会让"最近变好还是变坏"变钝。
+- `nullChanged` 是 `changed=null` 的次数（只统计 `click_text`）。**它不为 0 说明重试判据在用不上**，
+  这个数比成功率更值得先看。
 
 ## 10. 事件（宏月 → MPL）
 
@@ -508,3 +554,4 @@ screenshot      —— 屏幕内容不交给外部 App（v2 若确有必要，�
 | 2026-11-28 | v1.1（措辞） | §5 动作表「引入版本」列：`click_text` / `input_text` / `run_macro` / `list_macros` 由 `0.9.32` 改为 `v1.2 待定`（这四个动作 0.9.33 仍未实现，原标注会让客户端以为"版本太旧"）。同时把「`health.actions` 是能力声明」强化为「唯一能力来源，表格不构成能力承诺」。**纯措辞，`v` 与字段语义均未变**，但字节变了，sha256 需两边重新对齐 |
 | 2026-11-29 | v1.2 | 落地两方四轮对齐的结果：① `changed` 定为**三态**，`null` = 算不出来且禁止进重试（§5.3）；② settle 常量 `120` / `800` 写进正文，时序图定死，并点明「上限是主路径不是保险」；③ 新增错误码 `NEED_HUMAN`（13 个），人话走 `data.stuckAt`，其余错误的 `data` 一律 `null`；④ `click_text` 默认超时 5000 → 8000；⑤ 新增动作 `cancel`（§5.7），幂等且不受忙闸约束；⑥ `reason` 增加 `inject_failed` / `system_ui`。**`v` 仍为 `1`**：新增枚举与字段都是加法，旧客户端按「不认识的 code = 不重试」处理即可 |
 | 2026-12-05 | v1.3 | ① 开放 `input_text`（§5.4）：参数补 `index?`，明确三道闸（`system_ui` / `sensitive_ui` / **`password_field` 节点级**），响应不回显内容、失败回 `UNKNOWN_RESULT`；② 开放 `list_macros`（§5.6）：响应由裸数组改为 `{macros, count}`；③ `health`（§9）新增 `busyReason` / `eventsPending`，`busy` 含桥自身在执；④ §10 事件通道由「只有常量」变为已实现。**`v` 仍为 `1`**：全部是新增字段/取值 |
+| 2026-12-05 | v1.4 | ① 开放 `run_macro`（§5.5）：强制 `stopOnFail=true`（`warnings: forced_stop_on_fail`）、进度走 §10 的 `action_progress`、失败回 `STOPPED_AT_STEP` 且 `error.step` 为**真实停止步**（不用 `success+1` 猜，用户按停回 `CANCELLED`）；② `health` 新增 `actionSpecs`（§9.1），引入 `repeatable` 语义 —— 它是 `changed=false` 能否自动重投的**唯一依据**；`actions` 数组保持字符串数组不变；③ 新增 `GET /v1/metrics`（§9.2），只读、当天聚合；④ `warnings` 取值统一用 `contains_coordinate_steps`（实现曾写作 `has_…`，本次对齐文档）。**`v` 仍为 `1`** |

@@ -111,19 +111,46 @@ class MplProtocolTest {
     // ---------------------------------------------------------------- 动作清单
 
     @Test
-    fun `本版本上报六个动作，没做的那个不谎报`() {
+    fun `本版本上报七个动作，协议动作集已全开`() {
         assertEquals(
-            listOf("read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel"),
+            listOf(
+                "read_screen", "open_app", "click_text", "input_text", "list_macros", "run_macro", "cancel"
+            ),
             MplProtocol.actions()
         )
-        assertTrue(MplProtocol.isSupported("read_screen"))
-        assertTrue(MplProtocol.isSupported("open_app"))
-        assertTrue(MplProtocol.isSupported("click_text"))
-        assertTrue(MplProtocol.isSupported("input_text"))
-        assertTrue(MplProtocol.isSupported("list_macros"))
-        assertTrue(MplProtocol.isSupported("cancel"))
-        // run_macro 还没实现：谎报会让客户端调出 UNKNOWN_ACTION，还会被误读成版本旧
-        assertFalse(MplProtocol.isSupported("run_macro"))
+        MplProtocol.actions().forEach { assertTrue(it, MplProtocol.isSupported(it)) }
+        // 协议 §5 表里没有第九个：多报一个就是让客户端调出 UNKNOWN_ACTION
+        assertEquals(7, MplProtocol.SPECS.size)
+    }
+
+    @Test
+    fun `只有副作用为零的动作才允许自动重投`() {
+        // 读、开、列、停：重复执行不会把状态推到别处
+        assertTrue(MplProtocol.isRepeatable("read_screen"))
+        assertTrue(MplProtocol.isRepeatable("open_app"))
+        assertTrue(MplProtocol.isRepeatable("list_macros"))
+        assertTrue(MplProtocol.isRepeatable("cancel"))
+        // 点、写、跑宏：重投就是「再发一次」「再写一遍」「把整段重跑一遍」
+        assertFalse(MplProtocol.isRepeatable("click_text"))
+        assertFalse(MplProtocol.isRepeatable("input_text"))
+        assertFalse(MplProtocol.isRepeatable("run_macro"))
+        // 查不到规格 → 不许重投（与「不认识错误码就不重试」同一条原则）
+        assertFalse(MplProtocol.isRepeatable("nope"))
+    }
+
+    @Test
+    fun `actionSpecs 只报开放动作且字段齐全`() {
+        val arr = MplProtocol.actionSpecsJson()
+        assertEquals(MplProtocol.actions().size, arr.length())
+        val names = (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }
+        assertEquals(MplProtocol.actions().toSet(), names.toSet())
+        names.forEach { name ->
+            val o = arr.getJSONObject(names.indexOf(name))
+            assertTrue("$name 缺 readOnly", o.has("readOnly"))
+            assertTrue("$name 缺 repeatable", o.has("repeatable"))
+            assertTrue("$name 缺 defaultMs", o.has("defaultMs"))
+            assertTrue("$name 缺 maxMs", o.has("maxMs"))
+        }
     }
 
     @Test

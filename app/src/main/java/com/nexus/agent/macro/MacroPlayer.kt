@@ -25,7 +25,14 @@ object MacroPlayer {
         val failed: Int,
         val aborted: Boolean,
         val abortedReason: String? = null,
-        val elapsedMs: Long = 0
+        val elapsedMs: Long = 0,
+        /**
+         * 停在第几步（1 起）。协议 §5.5 要求 `error.step` 就是这个数。
+         *
+         * 没有它，桥只能拿 `success + 1` 去猜 —— 而失败既可能来自「第 N 步没成功」，
+         * 也可能来自「用户在第 N 步中途按了停」，猜错一步给对端的建议就是错的。
+         */
+        val stoppedAtStep: Int? = null
     ) {
         val completed: Int get() = success + failed
 
@@ -50,6 +57,18 @@ object MacroPlayer {
     /** 进度回调（current, total） */
     @Volatile
     var onProgress: ((current: Int, total: Int) -> Unit)? = null
+
+    /**
+     * 单步完成回调（0.9.37）：`(第几步 1 起, 总步数, 步骤, 是否成功)`。
+     *
+     * `onProgress` 只有一个 `current/total`，UI 够用；桥要发 `action_progress` 事件，
+     * 还得知道这一步是什么、成没成。**另一个字段而不是改 `onProgress`**：
+     * 改签名会把所有既有调用点一起拽进来，而这条链路只需要"多一个听众"。
+     *
+     * 它是**全局单值**，用的人必须在 `finally` 里置 null —— 桥那边已经这么做了。
+     */
+    @Volatile
+    var onStep: ((index: Int, total: Int, step: MacroStep, ok: Boolean) -> Unit)? = null
 
     val isPlaying: Boolean get() = playing
 
@@ -106,6 +125,7 @@ object MacroPlayer {
         var failed = 0
         var aborted = false
         var reason: String? = null
+        var stoppedAt: Int? = null
 
         try {
             // 回放前检查：目标包名非空且前台不匹配时，先启动目标应用
@@ -122,6 +142,7 @@ object MacroPlayer {
                 if (stopRequested) {
                     aborted = true
                     reason = "用户停止"
+                    stoppedAt = i + 1
                     break
                 }
                 // 暂停等待（每 100ms 检查一次停止标志）
@@ -131,6 +152,7 @@ object MacroPlayer {
                 if (stopRequested) {
                     aborted = true
                     reason = "用户停止"
+                    stoppedAt = i + 1
                     break
                 }
 
@@ -145,12 +167,15 @@ object MacroPlayer {
 
                 Log.i(TAG, "step=${i + 1}/${steps.size}, type=${step.type}, params=${step.params}, elapsed_ms=$elapsed, ok=$ok")
                 onProgress?.invoke(i + 1, steps.size)
+                // 回调里抛异常不能把回放带停：外面是「有别人在听」，不是「有别人在控」
+                runCatching { onStep?.invoke(i + 1, steps.size, step, ok) }
 
                 if (ok) success++ else failed++
 
                 if (!ok && stopOnFail && !stopRequested) {
                     aborted = true
                     reason = "第 ${i + 1} 步没成功，已停下"
+                    stoppedAt = i + 1
                     break
                 }
 
@@ -168,7 +193,8 @@ object MacroPlayer {
             failed = failed,
             aborted = aborted,
             abortedReason = reason,
-            elapsedMs = System.currentTimeMillis() - startTime
+            elapsedMs = System.currentTimeMillis() - startTime,
+            stoppedAtStep = stoppedAt
         )
     }
 

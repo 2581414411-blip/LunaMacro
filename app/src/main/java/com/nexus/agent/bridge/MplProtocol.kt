@@ -102,39 +102,52 @@ object MplProtocol {
      * 一个动作的规格。
      *
      * @param readOnly 只读动作不受「引擎在忙」限制（边说边看一眼屏幕必须能做）
+     * @param repeatable 拿到 `changed=false` 时，**自动再点一次是不是安全**（0.9.37）。
+     *
+     *   这个标记的存在理由：协议要求 `false` 进重试阶梯，但"界面没变"有两种成因 ——
+     *   一种是没点中（该重试），另一种是点中了但界面本来就不变（勾选框只弹个 toast、
+     *   播放键只是切状态）。后者再点一次就是把状态切回去。**光看 `changed` 分不出来**，
+     *   只能按动作性质预先声明。默认 false：没有把握的动作一律不许自动重投。
      */
     data class ActionSpec(
         val name: String,
         val defaultMs: Long,
         val maxMs: Long,
-        val readOnly: Boolean
+        val readOnly: Boolean,
+        val repeatable: Boolean = false
     )
 
-    /** 动作规格。协议 §5 那张表就是它 */
+    /**
+     * 动作规格。协议 §5 那张表就是它。
+     *
+     * `repeatable` 只给「重复执行没有副作用」的动作：读屏、启动、列表、停止。
+     * `click_text` / `input_text` / `run_macro` 一律 false —— 它们的失败重投
+     * 会变成"再点一次发送""再写一遍内容""把整段宏重跑一遍"。
+     */
     val SPECS: List<ActionSpec> = listOf(
-        ActionSpec("read_screen", 3_000, 5_000, readOnly = true),
-        ActionSpec("open_app", 20_000, 30_000, readOnly = true),
-        ActionSpec("list_macros", 3_000, 5_000, readOnly = true),
+        ActionSpec("read_screen", 3_000, 5_000, readOnly = true, repeatable = true),
+        ActionSpec("open_app", 20_000, 30_000, readOnly = true, repeatable = true),
+        ActionSpec("list_macros", 3_000, 5_000, readOnly = true, repeatable = true),
         // 5s 不够了：0.9.35 起 click_text 自带 settle（上限 800ms）+ 两次读树，
         // 慢机器上 5s 会把「点完了，还在等界面稳定」判成超时 —— 而它其实已经点下去了，
         // 客户端拿 TIMEOUT 会当没做成，再点一次。
-        ActionSpec("click_text", 8_000, 12_000, readOnly = false),
-        ActionSpec("input_text", 8_000, 12_000, readOnly = false),
-        ActionSpec("run_macro", 60_000, 120_000, readOnly = false),
+        ActionSpec("click_text", 8_000, 12_000, readOnly = false, repeatable = false),
+        ActionSpec("input_text", 8_000, 12_000, readOnly = false, repeatable = false),
+        ActionSpec("run_macro", 60_000, 120_000, readOnly = false, repeatable = false),
         // cancel 不碰界面，只让正在跑的事情停下来。3s 是给「等它真停」留的
-        ActionSpec("cancel", 2_000, 5_000, readOnly = false)
+        ActionSpec("cancel", 2_000, 5_000, readOnly = false, repeatable = true)
     )
 
     /**
      * 本版本真正开放的动作。
      *
      * 0.9.31 只开两个只读的；0.9.35 加上 `click_text` 与 `cancel`；
-     * 0.9.36 加上 `input_text` 与 `list_macros`。
-     * `run_macro` 还没做 —— **协议允许只上报一部分**，客户端必须按 `health.actions`
-     * 协商，别照文档表格调（会拿 UNKNOWN_ACTION）。
+     * 0.9.36 加上 `input_text` 与 `list_macros`；0.9.37 加上 `run_macro`（7 个全集）。
+     * **协议允许只上报一部分**，客户端必须按 `health.actions` 协商，别照文档表格调。
      */
-    val ACTIONS: List<String> =
-        listOf("read_screen", "open_app", "click_text", "input_text", "list_macros", "cancel")
+    val ACTIONS: List<String> = listOf(
+        "read_screen", "open_app", "click_text", "input_text", "list_macros", "run_macro", "cancel"
+    )
 
     /** 上报给客户端的动作清单 */
     fun actions(): List<String> = ACTIONS
@@ -145,6 +158,34 @@ object MplProtocol {
     fun isSupported(action: String): Boolean = actions().contains(action.lowercase().trim())
 
     fun isReadOnly(action: String): Boolean = specOf(action)?.readOnly ?: false
+
+    /**
+     * 这个动作「界面没变」时能不能自动再投一次。
+     *
+     * 缺省 false：查不到规格的动作一律不许重投 —— 与
+     * 「客户端不认识错误码就按不重试处理」是同一条原则。
+     */
+    fun isRepeatable(action: String): Boolean = specOf(action)?.repeatable ?: false
+
+    /**
+     * `health.actionSpecs`（0.9.37）。
+     *
+     * 为什么不改 `actions` 数组：老客户端按数组长度和字符串比对，塞对象进去会直接崩。
+     * 新字段是加法，老端忽略即可；新端按 `name` 建索引。
+     */
+    fun actionSpecsJson(): org.json.JSONArray = org.json.JSONArray().also { arr ->
+        SPECS.filter { it.name in ACTIONS }.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", s.name)
+                    put("readOnly", s.readOnly)
+                    put("repeatable", s.repeatable)
+                    put("defaultMs", s.defaultMs)
+                    put("maxMs", s.maxMs)
+                }
+            )
+        }
+    }
 
     /** 按 action clamp 超时：客户端要多少不重要，服务端说了算 */
     fun clampTimeout(action: String, requestedMs: Long?): Long {
