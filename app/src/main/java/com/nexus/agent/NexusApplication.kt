@@ -102,8 +102,11 @@ class NexusApplication : Application(), Configuration.Provider {
 
         // 自我学习（0.9.11）：冷启动时顺手检查「今天聚合过没有」。
         // 开关关着时它内部会立刻返回，不做「先悄悄采集着、等用户打开」这种事。
-        runCatching { com.nexus.agent.habit.HabitCollector.maybeLearnDaily(applicationContext) }
-            .onFailure { Log.w(TAG, "习惯学习触发失败", it) }
+        // 0.9.38：整块下线（改走离线训练指令集），设置页入口已移除，这里一并停。
+        if (com.nexus.agent.ui.UiFeatureFlags.SELF_LEARNING) {
+            runCatching { com.nexus.agent.habit.HabitCollector.maybeLearnDaily(applicationContext) }
+                .onFailure { Log.w(TAG, "习惯学习触发失败", it) }
+        }
 
         // 0.9.0 批次四：跨端接入（默认关）。开关关着时这里什么都不做。
         runCatching { com.nexus.agent.server.LocalAgentServer.startIfEnabled(applicationContext) }
@@ -120,27 +123,34 @@ class NexusApplication : Application(), Configuration.Provider {
 
         // 外挂记忆（0.9.13）：载入避坑经验缓存 + 跑一次达尔文衰减（一天一次）。
         // 只是读缓存和标记过期，不调模型，可以在冷启动时顺手做。
-        runCatching { com.nexus.agent.memory.MemoryRouter.init(applicationContext) }
-            .onFailure { Log.w(TAG, "外挂记忆初始化失败", it) }
+        // 0.9.38：整块下线（设置页入口已移除）。既有记忆仍可读，只是不再产出新的。
+        if (com.nexus.agent.ui.UiFeatureFlags.OFFLINE_MEMORY) {
+            runCatching { com.nexus.agent.memory.MemoryRouter.init(applicationContext) }
+                .onFailure { Log.w(TAG, "外挂记忆初始化失败", it) }
 
-        // 0.9.14：夜间巩固。白天只记账，每天凌晨把轨迹池批量加工成记忆资产。
-        // 排程是幂等的（指纹闸门），启动兜底只在「攒了 12 小时以上」或「积压 40 条」时补跑。
-        runCatching { com.nexus.agent.memory.MemoryNightShift.schedule(applicationContext) }
-            .onFailure { Log.w(TAG, "夜间巩固排程失败", it) }
+            // 0.9.14：夜间巩固。白天只记账，每天凌晨把轨迹池批量加工成记忆资产。
+            // 排程是幂等的（指纹闸门），启动兜底只在「攒了 12 小时以上」或「积压 40 条」时补跑。
+            runCatching { com.nexus.agent.memory.MemoryNightShift.schedule(applicationContext) }
+                .onFailure { Log.w(TAG, "夜间巩固排程失败", it) }
 
-        // 0.9.16：老技能（0.9.12 的 skills.dat）只读导入到 action_memory。
-        // 每次启动都跑：导入按 memoryKey 幂等，已存在的直接跳过，
-        // 比起「导一次写个标记位」，重跑只是几次读库，但绝不会因为标记位写失败而漏导。
-        appScope.launch {
-            runCatching { com.nexus.agent.memory.LegacyHabitImporter.importIfNeeded(applicationContext) }
-                .onFailure { Log.w(TAG, "老技能导入失败", it) }
+            // 0.9.16：老技能（0.9.12 的 skills.dat）只读导入到 action_memory。
+            // 每次启动都跑：导入按 memoryKey 幂等，已存在的直接跳过，
+            // 比起「导一次写个标记位」，重跑只是几次读库，但绝不会因为标记位写失败而漏导。
+            appScope.launch {
+                runCatching { com.nexus.agent.memory.LegacyHabitImporter.importIfNeeded(applicationContext) }
+                    .onFailure { Log.w(TAG, "老技能导入失败", it) }
+            }
+            runCatching { com.nexus.agent.memory.MemoryNightShift.maybeRunOnLaunch(applicationContext) }
+                .onFailure { Log.w(TAG, "夜间巩固兜底触发失败", it) }
         }
-        runCatching { com.nexus.agent.memory.MemoryNightShift.maybeRunOnLaunch(applicationContext) }
-            .onFailure { Log.w(TAG, "夜间巩固兜底触发失败", it) }
+
         // 0.9.15 阶段 3：日记的启动兜底，与外挂记忆开关无关（独立功能）。
         // 内部有 20 小时幂等闸，每次启动都调是安全的。
-        runCatching { com.nexus.agent.memory.MemoryNightShift.maybeWriteDiaryOnLaunch(applicationContext) }
-            .onFailure { Log.w(TAG, "日记启动兜底失败", it) }
+        // 0.9.38：日记开关在情感区里，那一块已隐藏 —— 没有入口就不再偷偷写。
+        if (com.nexus.agent.ui.UiFeatureFlags.EMOTION_SECTION) {
+            runCatching { com.nexus.agent.memory.MemoryNightShift.maybeWriteDiaryOnLaunch(applicationContext) }
+                .onFailure { Log.w(TAG, "日记启动兜底失败", it) }
+        }
 
         ShizukuManager.init(applicationContext)
 

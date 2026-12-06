@@ -38,4 +38,41 @@ object UiFeatureFlags {
      * 所以不存在「从别处点进来」的漏网路径。
      */
     const val PLUGIN_TAB = false
+
+    /**
+     * 设置页「情感」整块（连续情感 PAD / 情绪调制的记忆召回 / 会话日记）。
+     *
+     * 三个开关的生效点全在 `PersonaEngine.recordTurn`，而那条线只由
+     * [com.nexus.agent.copilot.CopilotEngine]（赛博陪玩）与
+     * `RoomBehaviorEngine`（房间）触发 —— 对话板块关着时，设置页里那行
+     * 实时读数永远显示「—」，用户看到的就是「开了没反应」。
+     *
+     * 收起来等对话板块回来，不改任何后台行为（PAD/召回/日记的配置值照旧生效）。
+     */
+    const val EMOTION_SECTION = false
+
+    /**
+     * 运行时「自我学习」（0.9.11 的 `HabitCollector` 三态机）。
+     *
+     * 0.9.38 起整块下线：方向改成「离线用 AVD 沙盒采数据、训练专用指令集」，
+     * 不再让 App 在真机上边用边学。设置页入口已移除，这里同时切断后台入口：
+     * - `NexusApplication` 冷启动的 `maybeLearnDaily`；
+     * - `NexusAccessibilityService` 的事件钩子（否则用户以前打开过开关，
+     *   就会在界面上再也关不掉的情况下继续采）。
+     *
+     * 历史数据（`habit` 表 / `skills.dat`）不删、不迁移；改回 `true` 即恢复采集。
+     */
+    const val SELF_LEARNING = false
+
+    /**
+     * 运行时「外挂记忆」（0.9.13：白天记轨迹、凌晨巩固成记忆资产）。
+     *
+     * 同样因为改走离线训练而下线。它的输入侧其实是自我学习那套采集
+     * （`AccessibilityTraceAdapter.accept` 只被 `HabitCollector` 调用），
+     * 所以这里主要停的是排程与巩固：`MemoryRouter.init`、
+     * `MemoryNightShift.schedule` / `maybeRunOnLaunch` / `LegacyHabitImporter`。
+     *
+     * 既有记忆资产保留可读（`MemoryRouter` 的读路径不受影响），只是不再产出新的。
+     */
+    const val OFFLINE_MEMORY = false
 }

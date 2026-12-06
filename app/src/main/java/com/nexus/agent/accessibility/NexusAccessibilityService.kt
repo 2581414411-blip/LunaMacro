@@ -165,11 +165,16 @@ open class NexusAccessibilityService : AccessibilityService() {
         // 隐私规则全部在 HabitCollector / HabitPrivacy 里（纯函数，可单测），
         // 服务这边只负责「原样递过去」，不在服务里写任何脱敏逻辑 ——
         // 规则散落在各处，迟早有一处漏掉。
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ->
-                com.nexus.agent.habit.HabitCollector.onAccessibilityEvent(this, event)
+        // 0.9.38：自我学习整块下线，事件不再递进去（设置页也没有开关可关）。
+        // 这里多一层判定，是为了防止老用户 prefs 里那个 true 还在 —— 界面上已经
+        // 找不到开关，却还在后台采，那种状态比关掉更糟。
+        if (com.nexus.agent.ui.UiFeatureFlags.SELF_LEARNING) {
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_CLICKED,
+                AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ->
+                    com.nexus.agent.habit.HabitCollector.onAccessibilityEvent(this, event)
+            }
         }
 
         when (event.eventType) {

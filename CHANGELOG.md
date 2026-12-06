@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.9.38] - 2026-12-06 · 设置页收口：砍掉运行时自学习与外挂记忆
+
+方向变了：指令集改由**离线用 AVD 沙盒采数据、训练专用模型**产出，
+不再让 App 在真机上「边用边学」。这一版把那条线的界面与后台排程一起下掉，
+并把三处会误导联调方的文案改对。**MPL 协议不变，仍是 v1，7 个动作。**
+
+### 移除
+
+- **自我学习整块**（0.9.11 的 `HabitCollector` 三态机 + 0.9.12 的「她学会的动作」审核卡）：
+  设置页入口删除（`HabitLearningSection` / `HabitSkillSection` / `SkillRow` 及免责声明、
+  同意弹窗一并删掉，共 712 行）。
+  后台同时切段：`NexusApplication` 冷启动的 `maybeLearnDaily`、
+  **`NexusAccessibilityService` 的事件钩子**都不再转发 —— 老用户 prefs 里那个 `true`
+  还在也不会偷偷采。
+- **外挂记忆整块**（0.9.13：白天记轨迹、凌晨巩固成资产）：设置页入口删除
+  （`MemorySection` / `memoryAgo`），`MemoryRouter.init` / `MemoryNightShift.schedule` /
+  `maybeRunOnLaunch` / `LegacyHabitImporter` 全部停排。
+
+> 为什么必须连后台一起停：`AccessibilityTraceAdapter.accept` 只被 `HabitCollector` 调用，
+> 采集一停轨迹池就不增长，巩固本来就会空转；留着开关反而是「界面上没有、后台照跑」。
+> 历史数据（`habit` 表、`skills.dat`、`action_memory`、`raw_trace`）**不删、不迁移**，
+> 既有记忆仍可读。
+
+### 隐藏
+
+- 情感区整块（PAD / 情绪调制的记忆召回 / 会话日记）—— 三者生效点都在
+  `PersonaEngine.recordTurn`，对话板块关着时读数恒「—」，开了不动。
+  夜间日记的启动兜底一并挂到这个开关上，没有入口就不再偷偷写。
+
+### 修正（只动文案）
+
+- MPL 区块说明：「四个动作、输入文字的还没放开」→ **七个动作全开**，
+  并点明 `input_text` 只回长度、系统页 / 敏感界面 / 密码框三道闸一律拒。
+  旧文案会让联调方按四个动作设计。
+- 读屏模型下拉：「副驾驶问答会带上当前屏幕截图」→「陪玩看屏用这个模型；
+  发图不经过这里，走下面的云端视觉模型」（发图链路 `VisionRouter` 从不读这个配置）。
+- 助手名称：「聊天/弹幕里」→「陪玩弹幕里」（聊天板块已隔离）。
+
+### 保留
+
+- **语音识别（ASR）云端 Key 配置**照旧显示（按要求保留）。
+- 开关常量集中在 `UiFeatureFlags`（`EMOTION_SECTION` / `SELF_LEARNING` /
+  `OFFLINE_MEMORY`），改回 `true` 即可恢复；与 `CHAT_TAB` / `PLUGIN_TAB` 同一套机制。
+
+### 校验
+
+- `:app:compileDebugKotlin` 通过；`:app:testDebugUnitTest` **994 个用例、0 失败**。
+- 设置页现存开关 **6 个**：灵动岛、情绪陪玩、允许它操作手机、允许外部设备连接、
+  安全策略、开启 MPL 桥；另有「配置 ASR Key」按钮与本地模型区。
+
 ## [0.9.37] - 2026-12-05 · run_macro 上线 + 动作规格外放 + 指标读口
 
 这一版把 MPL 侧的**契约层**做完整了：动作集 7 个全开，客户端第一次可以
