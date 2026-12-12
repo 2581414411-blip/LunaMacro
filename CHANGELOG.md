@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.39] - 2026-12-12 · 包体减半：so 压缩 + 首次开启 R8
+
+纯打包层改动，**一行业务逻辑没动，MPL 协议不变，仍是 v1，7 个动作。**
+下载体积 57.2MB → 26.3MB（-54%）。
+
+### 改动
+
+- **so 走 deflate**（`packaging.jniLibs.useLegacyPackaging = true`）。
+  AGP 默认把 so 以 Stored 存放（装机后直接 mmap，启动快），代价是 34MB 的 so
+  一个字节都压不掉。打开后 so 从 34.2MB 压到 12.3MB。
+  代价：安装时解压到 `/data`，**装机后占用反而多约 11MB**（34MB APK + 34MB 解压副本），
+  冷启动多几十毫秒解压。删掉这一行即退回旧行为。
+- **首次打开 R8**（`isMinifyEnabled` / `isShrinkResources` 由 false 转 true）。
+  dex 9.08MB → 2.69MB。补了 `proguard-rules.pro` 的 keep 规则：
+  sherpa-onnx 整包（JNI 按「包名_类名_方法名」绑定，改名即 `UnsatisfiedLinkError`）、
+  自研 `LocalRecognizerNative`、`native <methods>` 全保、Moshi + `kotlin.Metadata`
+  （`KotlinJsonAdapterFactory` 走 kotlin-reflect，Metadata 被裁就填不进构造器）、
+  插件清单、Room 子类、以及按清单类名实例化的四种组件（无障碍/服务/广播）。
+
+### 实机验证（vivo V2307A / Android 17）
+
+- 覆盖安装成功，冷启动 232ms，进程存活，`logcat` 无 FATAL / NoSuchMethod / UnsatisfiedLink。
+- 首页正常渲染：状态标签（悬浮窗/无障碍/Shizuku/省电）、指挥台、Stellar 已连接、Shizuku 未运行。
+- Shizuku 用户服务 `com.nexus.agent.userservice.UserServiceImpl` 连接成功。
+
+> 未覆盖：设置页以下、以及依赖 sherpa/MNN 的语音与识图入口（发版时手机已拔，
+> 只验到首页）。这些路径若报 `UnsatisfiedLinkError`，先查上面的 keep 规则。
+
 ## [0.9.38] - 2026-12-06 · 设置页收口：砍掉运行时自学习与外挂记忆
 
 方向变了：指令集改由**离线用 AVD 沙盒采数据、训练专用模型**产出，

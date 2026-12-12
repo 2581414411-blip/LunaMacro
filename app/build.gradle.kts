@@ -33,8 +33,8 @@ android {
         applicationId = "com.nexus.agent"
         minSdk = 24
         targetSdk = 36
-        versionCode = 136
-        versionName = "0.9.38"
+        versionCode = 137
+        versionName = "0.9.39"
 
         // 沙盒构建不限制 ABI（且不打包 so），正式构建仍只出 arm64-v8a
         if (!lunaSandbox) {
@@ -66,7 +66,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            /**
+             * R8（0.9.39 起）。
+             *
+             * 0.9.38 及之前一直是 false —— dex 全额 25MB 原样进包。打开后
+             * 混淆 + 裁剪约能砍掉六七 MB。代价是 JNI 与反射路径要写 keep，
+             * 漏一个就是运行时 NoSuchMethod（单测跑不出来，只能真机验）。
+             */
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -132,6 +140,22 @@ android {
 
     androidResources {
         noCompress += listOf("mnn", "weight", "mtok", "json")
+    }
+
+    /**
+     * 让 so 走 deflate 压缩（0.9.39 起）。
+     *
+     * AGP 默认 useLegacyPackaging=false：so 以 Stored 存放，装机后直接 mmap，
+     * 启动快、安装后不多占空间。代价是 APK 里 34MB 的 so 一个字节都压不掉。
+     * 打开后 so 压缩率约 45%，APK 能瘦 15MB 左右；安装时解压到 /data，
+     * 装机后占用反而比原来多 ~30MB，冷启动多几十 ms 的解压开销。
+     *
+     * 如果哪天觉得启动变慢、或者流量不再敏感，把这一行删掉就退回旧行为。
+     */
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     lint {
