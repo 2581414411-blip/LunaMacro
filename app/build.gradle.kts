@@ -33,8 +33,8 @@ android {
         applicationId = "com.nexus.agent"
         minSdk = 24
         targetSdk = 36
-        versionCode = 137
-        versionName = "0.9.39"
+        versionCode = 138
+        versionName = "1.0.0"
 
         // 沙盒构建不限制 ABI（且不打包 so），正式构建仍只出 arm64-v8a
         if (!lunaSandbox) {

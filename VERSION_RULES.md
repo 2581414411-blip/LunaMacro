@@ -24,9 +24,12 @@ versionName 格式为 主版本.次版本.修订号（major.minor.patch），例
 
 ## 当前状态
 
-- 当前 versionCode：128
-- 当前 versionName：0.9.30（移除 QQ 自动回复）
-- 下一次打新包：versionCode 129 / versionName 0.9.31
+- 当前 versionCode：138
+- 当前 versionName：1.0.0（首个正式版，内容等同 0.9.39）
+- 下一次打新包：versionCode 139 / versionName 1.0.1
+
+> 1.0 之后：MPL v1 冻结为稳定协议（只能追加动作，不能改既有语义）。
+> 日常改动仍只 +patch；1.1.0 / 2.0.0 需明确指令。
 > 说明：0.6.0-alpha 是预发布版（带 alpha 后缀）。按本规则修订号 +1 → 0.6.1（versionCode 11）。
 > 若下一步想先发「0.6.0 正式版」或「0.6.0-beta」，那是去掉/更换后缀，属于预发布流程的收尾，不算修订号变动，需用户明确说明。
 
