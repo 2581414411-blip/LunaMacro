@@ -53,6 +53,31 @@ object UpdateChecker {
     private const val BRANCH = "master"
     private const val UPDATE_JSON = "update.json"
 
+    /**
+     * 自有发布服务器（1.0.1 起）。
+     *
+     * **留空 = 不启用**，全部照旧走 GitHub 的 update.json + Release 列表。
+     * 填上域名（如 `https://luna.example.com`，不带尾斜杠）后，它排在第一源：
+     * 拿到就立刻返回，不再碰 GitHub；拿不到（404 / 超时 / 证书挂）自动降级回 GitHub，
+     * 老版本用户不会因为服务器没部署好而收不到更新。
+     *
+     * 服务器上要放的东西（目录结构固定，改这里就要同步改服务器）：
+     * ```
+     * {SELF_HOST}/luna/update.json      ← 与本仓库 update.json 同构，改它即可换包/换文案/改强更
+     * {SELF_HOST}/luna/LunaMacro-1.0.1.apk
+     * ```
+     * `update.json` 里的 `apk_url` 建议写相对路径的绝对形式（直接写本机域名），
+     * 这样 AppUpdater 的镜像前缀不会去套一层用不上的代理。
+     *
+     * 缓存：请求自带 `?t=` 时间戳，且服务器应对 `/luna/update.json` 返回
+     * `Cache-Control: no-cache`。**别开 CDN 缓存这个文件** —— 0.8.15 被镜像 CDN
+     * 缓存坑过一次，情形一模一样：发了新版，App 还拿到旧清单，笃定自己是最新的。
+     */
+    private const val SELF_HOST = ""
+
+    /** 自有源的公告清单路径（相对 [SELF_HOST]） */
+    private const val SELF_PATH = "/luna/update.json"
+
     /** 强制更新状态持久化（重启后仍然锁着，直到版本号变了） */
     private const val PREFS = "luna_update"
     private const val KEY_MANDATORY = "mandatory_payload"
@@ -118,6 +143,39 @@ object UpdateChecker {
      * @return 最新版本信息；检查失败返回 null
      */
     suspend fun checkLatest(context: Context? = null): UpdateInfo? = withContext(Dispatchers.IO) {
+        // 1.0.1：自有服务器优先，且**命中即返回**。
+        //
+        // 为什么不跟 GitHub 并行取最大值：并行意味着每次检查都要陪 GitHub 那一侧
+        // 把 connectTimeout 走满（国内 6 秒），自有服务器明明 200ms 就答了。
+        // 这里改成短路——自有服务器答得上来就用它，答不上来才回到下面完整的 GitHub 逻辑。
+        // 代价是「自有源漏发版」时 App 会晚发现；由服务器侧保证 update.json 不落后即可，
+        // 且服务器挂了/没部署时仍会自动降级，不会卡死在空源上。
+        if (SELF_HOST.isNotBlank()) {
+            val self = fetchSelfDeclaration()
+            if (self?.version != null) {
+                var info = UpdateInfo(
+                    version = self.version,
+                    apkUrl = self.apkUrl,
+                    notes = self.notes.orEmpty(),
+                    apkSize = 0L,
+                    level = self.level,
+                    force = self.force
+                )
+                context?.let { readLocalOverride(it) }?.let { local ->
+                    info = info.copy(
+                        version = local.version?.takeIf { it.isNotBlank() } ?: info.version,
+                        level = local.level,
+                        notes = local.notes ?: info.notes,
+                        apkUrl = local.apkUrl ?: info.apkUrl,
+                        force = local.force
+                    )
+                    Log.w(TAG, "自有源 + 本地覆盖：level=${local.level} force=${local.force}")
+                }
+                Log.i(TAG, "更新清单取自自有服务器：v${info.version}")
+                return@withContext info
+            }
+        }
+
         // 0.8.17：两个源**并行**拉，不再「update.json 够用就跳过 Release 列表」。
         //
         // 0.8.15 为了提速加了「跳过」逻辑，结果被镜像 CDN 缓存坑了：发版后几分钟内
@@ -321,8 +379,13 @@ object UpdateChecker {
         val force: Boolean
     )
 
-    /** 多源拉 update.json：api 直取 → 三个镜像 → raw 兜底 */
+    /** 多源拉 update.json：自有服务器 → 镜像 → raw 兜底 */
     private fun fetchUpdateJson(): Declaration? {
+        // 1.0.1：自有服务器排最前。命中就返回，不再往下试 —— 这是「把更新通道搬过来」
+        // 的意义所在，不是再加一个候选。带 ?t= 破缓存，服务器还应有 no-cache 头兜底。
+        // 注意：checkLatest 里已经先试过一次自有源，走到这里通常意味着那次没拿到版本号。
+        fetchSelfDeclaration()?.let { return it }
+
         // 0.8.14：**镜像优先**。
         // 以前 api.github.com 排第一，而国内它经常不报错、只是挂着不动 ——
         // 每次都白等一个 connectTimeout 才轮到镜像。update.json 才 1KB 左右，
@@ -359,6 +422,41 @@ object UpdateChecker {
             }
         }
         return null
+    }
+
+    /**
+     * 自有服务器的 update.json。
+     *
+     * 失败一律返回 null 并把原因写进日志，**不抛异常**：调用方靠 null 判断「降级」，
+     * 让服务器的问题只表现为「慢一点、走回 GitHub」，而不是更新检查整个失败。
+     */
+    private fun fetchSelfDeclaration(): Declaration? {
+        if (SELF_HOST.isBlank()) return null
+        val url = "$SELF_HOST$SELF_PATH?t=${System.currentTimeMillis()}"
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "LunaMacro-Android")
+                .header("Cache-Control", "no-cache")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "自有服务器 update.json ${resp.code}，降级到 GitHub")
+                    return null
+                }
+                val text = resp.body?.string().orEmpty()
+                if (!text.trimStart().startsWith("{")) {
+                    Log.w(TAG, "自有服务器 update.json 不是 JSON，降级到 GitHub")
+                    return null
+                }
+                parseDeclaration(text)?.also {
+                    Log.i(TAG, "自有服务器清单：v${it.version ?: "?"} level=${it.level}")
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "自有服务器不可用（${e.message}），降级到 GitHub")
+            null
+        }
     }
 
     private fun parseDeclaration(json: String): Declaration? = try {

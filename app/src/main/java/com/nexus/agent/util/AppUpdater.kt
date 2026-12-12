@@ -2,6 +2,7 @@ package com.nexus.agent.util
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -111,6 +112,15 @@ object AppUpdater {
                 part.delete()
                 continue
             }
+            if (!sameSignerAsSelf(context, part)) {
+                // 1.0.1：更新源搬到自有服务器之后，这条是最后一道闸。
+                // 服务器被接管、DNS 被投毒、镜像塞了个改过的包 —— 到这里都会被拦下。
+                // 系统安装器其实也会拒绝签名不符的覆盖安装，但那时用户看到的是一句
+                // 英文错误码；在这里拦掉，能明确告诉他是"包不对劲"，而不是"手机坏了"。
+                Log.e(TAG, "[$label] 签名与本机不一致，丢弃并尝试下一个源")
+                part.delete()
+                continue
+            }
 
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) {
@@ -208,6 +218,38 @@ object AppUpdater {
                 b0 == 'P'.code && b1 == 'K'.code
             }
         } catch (e: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * 下载下来的包，签名是不是跟本机这个 App 一致（1.0.1）。
+     *
+     * 比的是**证书本身**（DER 字节的十六进制），不是版本号也不是包名 —— 包名可以照抄，
+     * 证书抄不了。返回 false 时调用方会删包换源，不是直接装。
+     *
+     * 用 GET_SIGNATURES 而不是 GET_SIGNING_CERTIFICATES：后者 API 28 才有，
+     * minSdk 是 24。新签名方案下它返回的仍是能覆盖旧格式的那一组，够用。
+     */
+    @Suppress("DEPRECATION")
+    private fun sameSignerAsSelf(context: Context, apk: File): Boolean {
+        val pm = context.packageManager
+        return try {
+            val archive = pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNATURES)
+            if (archive == null) {
+                Log.w(TAG, "读不出待装包的签名（包结构不完整或被截断）")
+                return false
+            }
+            val theirs = archive.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+            val ours = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                .signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+            if (theirs.isEmpty() || ours.isEmpty()) {
+                Log.w(TAG, "签名列表为空（待装 ${theirs.size} / 本机 ${ours.size}）")
+                return false
+            }
+            theirs == ours
+        } catch (e: Throwable) {
+            Log.w(TAG, "签名校验异常：${e.message}")
             false
         }
     }
