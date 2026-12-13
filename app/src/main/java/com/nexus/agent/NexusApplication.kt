@@ -117,6 +117,15 @@ class NexusApplication : Application(), Configuration.Provider {
         runCatching { com.nexus.agent.bridge.MplServer.startIfEnabled(applicationContext) }
             .onFailure { Log.w(TAG, "MPL 桥启动失败", it) }
 
+        // 1.0.2-video：直播助手接收端（默认关）。
+        // 方向与 MPL 相反：这里是我们**连出去**听 PC 说话，不是等别人来使唤。
+        // 地址没配就直接不连，不会拿一个空 host 去刷超时。
+        runCatching {
+            if (com.nexus.agent.copilot.live.LiveConfig.isEnabled(applicationContext)) {
+                com.nexus.agent.copilot.live.LiveBridge.start(applicationContext)
+            }
+        }.onFailure { Log.w(TAG, "直播助手连接失败", it) }
+
         // 错题本：读回历史教训（注入 Executor 提示词用）
         runCatching { MistakeBook.init(applicationContext) }
             .onFailure { Log.w(TAG, "错题本初始化失败", it) }

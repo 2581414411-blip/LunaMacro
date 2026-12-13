@@ -1135,8 +1135,34 @@ object CopilotEngine {
         return if (cloudPart.isNullOrBlank()) localPart else "$localPart；$cloudPart"
     }
 
-    /** 用户话里是否有明确"要动手"的动词（用来决定要不要升云端重问一次） */
-    private fun looksLikeActionRequest(text: String): Boolean {        val verbs = Regex("(打开|启动|运行|点击|点一下|按返回|返回|退出|滑动|下滑|上滑|签到|领取|帮我.{0,6}(做|弄|搞|开|点))")
+    /**
+     * 用户话里是否有"要动手"的意图（用来决定走工具循环还是纯聊天）。
+     *
+     * 1.0.2 修：原来只认「打开 / 点击 / 滑动 / 签到」这类**改变状态**的动词，
+     * 于是指挥台占位符里明写的示例「我现在在什么软件里」根本不匹配 ——
+     * 它是只读意图，不带任何动作动词。真机实测结果就是：用户问"我在什么软件里"，
+     * 它回一句「读啥呀，你倒是把东西发过来啊，我这边啥也没收到[委屈]」，
+     * 因为压根没进工具循环，read_screen 一次都没调。占位符教的用法和实际路由不一致。
+     *
+     * 这次补两类：
+     * 1. 只读意图 —— 看 / 读屏 / 什么软件 / 什么界面 / 截屏 / 识别，这些同样需要读屏才能答；
+     * 2. 英文 —— 原来一条都不认，整句英文必然掉进闲聊。
+     *
+     * 刻意不把单字「看」放进去（"我觉得好看"会误判）；只收「看看 / 看一下 / 看一眼」。
+     */
+    private fun looksLikeActionRequest(text: String): Boolean {
+        val verbs = Regex(
+            "(打开|启动|运行|点击|点一下|按返回|返回|退出|滑动|下滑|上滑|签到|领取" +
+                // 只读意图：这些诉求同样要读屏，不读就只能瞎聊
+                "|看看|看一下|看一眼|读屏|读一下|截屏|截个屏|识别一下" +
+                "|什么软件|哪个软件|什么应用|哪个应用|什么界面|哪个界面|这是哪" +
+                "|屏幕(上|里)|当前(界面|页面)" +
+                "|帮我.{0,6}(做|弄|搞|开|点|看|查)" +
+                // 英文：1.0.1 及之前完全不认
+                "|\\b(open|launch|click|tap|swipe|scroll|press|read (my )?screen|" +
+                "what app|which app|what (is )?this (app|screen|page))\\b)",
+            RegexOption.IGNORE_CASE
+        )
         return verbs.containsMatchIn(text)
     }
 

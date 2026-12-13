@@ -808,6 +808,11 @@ internal fun SettingsTab(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        // 直播助手（1.0.2-video）：手机是接收端，PC 上的 lunamac 说，这里飘气泡 + 外放
+        LiveSection(context)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         // 预设导入导出（0.9.24）：换手机 / 重装 / 键盘高度调好后带走
         PresetSection(context)
 
