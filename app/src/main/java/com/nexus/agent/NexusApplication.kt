@@ -7,7 +7,6 @@ import com.nexus.agent.agent.MistakeBook
 import com.nexus.agent.input.ShizukuManager
 import com.nexus.agent.copilot.PersonaEngine
 import com.nexus.agent.data.db.AppDatabase
-import com.nexus.agent.game.VisionStage
 import com.nexus.agent.schedule.ScheduleScheduler
 import com.nexus.agent.system.CrashHandler
 import kotlinx.coroutines.CoroutineScope
@@ -61,35 +60,13 @@ class NexusApplication : Application(), Configuration.Provider {
             .setMinimumLoggingLevel(Log.INFO)
             .build()
 
-    /** 当前进程是不是视觉子进程（manifest 里 `android:process=":vision"`） */
-    private fun isVisionProcess(): Boolean = try {
-        applicationInfo.processName?.endsWith(":vision") == true
-    } catch (e: Throwable) {
-        false
-    }
-
     override fun onCreate() {
         super.onCreate()
 
         // 全局崩溃捕获：必须最先安装，否则启动阶段的崩溃会漏掉
         CrashHandler.install(this)
 
-        // 视觉 native 调用的「黑匣子」（0.8.4）：
-        // native 崩溃不走 Java uncaughtException，CrashHandler 抓不到；
-        // 这里读回上一次残留的阶段记号，就知道上次死在哪一步。
-        runCatching {
-            VisionStage.init(applicationContext)
-            VisionStage.loadRecordedCrash()
-            VisionStage.consume()
-        }.onFailure { Log.w(TAG, "视觉崩溃取证初始化失败", it) }
-
-        // 视觉子进程（:vision）只需要「崩溃捕获 + 取证」这两样，其余一律跳过：
-        // 数据库、定时任务重排、人格引擎、Shizuku 绑定都只在主进程跑一次，
-        // 在子进程里再跑一遍会导致重复闹钟、重复 bind、Room 多连接。
-        if (isVisionProcess()) {
-            Log.i(TAG, "运行在视觉子进程（:vision），跳过主进程初始化")
-            return
-        }
+        // 1.0.4：本地视觉子进程（:vision）与 VisionStage 黑匣子已随识图链路一起隔离。
 
         // 初始化 Shizuku Manager（尽早，供 binder 监听回调使用）
         // 数据库单例（懒 open，这里只是建对象，不产生磁盘 IO）

@@ -24,9 +24,9 @@ versionName 格式为 主版本.次版本.修订号（major.minor.patch），例
 
 ## 当前状态
 
-- 当前 versionCode：141
-- 当前 versionName：1.0.3（停注入 + 游戏陪玩「眼 + 嘴」）
-- 下一次打新包：versionCode 142 / versionName 1.0.4
+- 当前 versionCode：142
+- 当前 versionName：1.0.4（瘦身：隔离本地识图、删无用 UI；加「她怎么称呼你」+ 记忆管理）
+- 下一次打新包：versionCode 143 / versionName 1.0.5
 
 > 1.0 之后：MPL v1 冻结为稳定协议（只能追加动作，不能改既有语义）。
 > 日常改动仍只 +patch；1.1.0 / 2.0.0 需明确指令。

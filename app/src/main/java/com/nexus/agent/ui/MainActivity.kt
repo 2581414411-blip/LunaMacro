@@ -113,8 +113,6 @@ import com.nexus.agent.overlay.CopilotIslandOverlay
 import com.nexus.agent.speech.PinyinConverter
 import com.nexus.agent.speech.VoiceAssistant
 import com.nexus.agent.speech.WakeWordConfig
-import com.nexus.agent.game.DailyCollector
-import com.nexus.agent.game.ModelManager
 import com.nexus.agent.util.UpdateChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -247,10 +245,7 @@ class MainActivity : ComponentActivity() {
         }
         // 灵动岛输入框接给副驾驶大脑（幂等；即使陪玩没开也要接，否则岛上问话没人应）
         CopilotEngine.bindIsland(this)
-        // 情绪陪玩开关是开的，就把感知循环接上（幂等，已在跑则直接返回）
-        if (CopilotConfig.isCompanionEnabled(this)) {
-            CopilotEngine.start(this)
-        }
+        // 1.0.4：旧的「情绪陪玩」感知循环已删除，接手的是一对一的 GameCompanion
     }
 
     private fun currentVersionName(): String = try {
@@ -820,7 +815,6 @@ fun NexusHome(
             add(Triple(TAB_HOME, "🏠", "首页"))
             add(Triple(TAB_SETTINGS, "⚙️", "设置"))
             if (UiFeatureFlags.CHAT_TAB) add(Triple(TAB_CHAT, "🛸", "对话"))
-            if (UiFeatureFlags.PLUGIN_TAB) add(Triple(TAB_PLUGIN, "🧩", "插件"))
         }
     }
 
@@ -942,7 +936,6 @@ fun NexusHome(
                 // 隔离期这两支不可达（导航里没有入口，selectedTab 也只会被置成可见 tab）。
                 // 仍然保留分支而不是删掉：恢复时只改 UiFeatureFlags 一个常量。
                 TAB_CHAT -> PersonaTab(onOpenSettings = { selectedTab = TAB_SETTINGS })
-                TAB_PLUGIN -> PluginTab()
                 else -> HomeTab(
                     onPermissionStatus = onPermissionStatus,
                     onToggleWakeWord = onToggleWakeWord,
@@ -990,8 +983,6 @@ private fun HomeTab(
         mutableStateOf(if (WakeWordConfig.isCustom(context)) WakeWordConfig.getWakeWord(context) else "")
     }
     var customWakeMsg by remember { mutableStateOf("") }
-    var dailyCollecting by remember { mutableStateOf(DailyCollector.isCollecting) }
-    var dailyCount by remember { mutableStateOf(DailyCollector.getCount) }
     var wakeStatusText by remember { mutableStateOf("") }
 
     // ---- 主控台状态 ----
@@ -1025,7 +1016,6 @@ private fun HomeTab(
     var accessibilityLostMode by remember { mutableStateOf(false) }
     var accessibilityLostWarned by remember { mutableStateOf(false) }
     val bootAt = remember { android.os.SystemClock.elapsedRealtime() }
-    var showStellarGuide by remember { mutableStateOf(false) }
     var stellarCircuitOpen by remember { mutableStateOf(ShizukuManager.circuitOpen) }
     var stellarUnstable by remember { mutableStateOf(StabilityHelper.isStellarUnstable(context)) }
     var showShizukuGuide by remember { mutableStateOf(false) }
@@ -1095,12 +1085,6 @@ private fun HomeTab(
                 LunaTextButton(onClick = { showAccessibilityGuide = false }) { Text("稍后") }
             }
         )
-    }
-
-    // Stellar 配置引导
-    if (showStellarGuide) {
-        StellarSetupGuide(onClose = { showStellarGuide = false })
-        return
     }
 
     // 原版 Shizuku 手动激活说明
@@ -1437,42 +1421,6 @@ private fun HomeTab(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
-
-        // 日常收集开关
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("日常收集", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (dailyCollecting) "✅ 采集中 · $dailyCount 张" else "后台静默截屏，训练全能识别",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LunaButton(
-                    onClick = {
-                        if (dailyCollecting) {
-                            DailyCollector.stop()
-                            dailyCollecting = false
-                            dailyCount = DailyCollector.getCount
-                        } else {
-                            val ok = DailyCollector.start()
-                            dailyCollecting = ok
-                            if (!ok) {
-                                android.widget.Toast.makeText(context, "开启失败：需先开启无障碍服务", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    danger = dailyCollecting,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (dailyCollecting) "停止收集" else "开启收集")
-                }
-            }
-        }
 
         Spacer(modifier = Modifier.height(24.dp))
     }

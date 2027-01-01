@@ -10,45 +10,34 @@ import org.junit.Test
  *
  * 用户报障时只会念一行日志（「我看到最终选择=CloudText」），
  * 所以这一行的字段名、顺序、布尔写法都不能漂 —— 漂了就再也对不上号。
+ *
+ * 1.0.4 起本地识图已隔离，路由只剩 CloudVision / CloudText / UiText 三种选择。
  */
 class VisionRouteTest {
 
     @Test
     fun `路由行格式固定且三要素齐全`() {
-        val line = VisionRoute.routeLine("READY", hasShot = true, choice = "Local")
-        assertEquals("[路由] 本地模型状态=READY, 截图存在=true, 最终选择=Local", line)
+        val line = VisionRoute.routeLine(hasShot = true, choice = "CloudVision")
+        assertEquals("[路由] 截图存在=true, 最终选择=CloudVision", line)
     }
 
     @Test
     fun `没有截图时布尔写 false 而不是 false 的空串`() {
-        val line = VisionRoute.routeLine("NOT_DOWNLOADED", false, "CloudText")
+        val line = VisionRoute.routeLine(false, "CloudText")
         assertTrue(line.contains("截图存在=false"))
         assertTrue(line.contains("最终选择=CloudText"))
     }
 
     @Test
     fun `三种选择各自对应正确的后果`() {
-        assertEquals("Local", VisionRoute.Choice.LOCAL.label)
         assertEquals("CloudVision", VisionRoute.Choice.CLOUD_VISION.label)
         assertEquals("CloudText", VisionRoute.Choice.CLOUD_TEXT.label)
+        assertEquals("UiText", VisionRoute.Choice.UI_TEXT.label)
     }
 
     @Test
-    fun `四个状态标签与用户念的口径一致`() {
-        assertEquals("READY", VisionRoute.stateLabel(com.nexus.agent.game.LocalScreenRecognizer.State.READY))
-        assertEquals("LOADING", VisionRoute.stateLabel(com.nexus.agent.game.LocalScreenRecognizer.State.LOADING))
-        assertEquals(
-            "NOT_DOWNLOADED",
-            VisionRoute.stateLabel(com.nexus.agent.game.LocalScreenRecognizer.State.NOT_DOWNLOADED)
-        )
-        assertEquals("FAILED", VisionRoute.stateLabel(com.nexus.agent.game.LocalScreenRecognizer.State.FAILED))
-    }
-
-    @Test
-    fun `截图失败与本地未就绪各有专属文案`() {
+    fun `截图失败有专属文案`() {
         assertEquals("[路由] 截图失败，降级纯文本", VisionRoute.logShotFailed())
-        assertTrue(VisionRoute.logLocalNotReady(com.nexus.agent.game.LocalScreenRecognizer.State.FAILED)
-            .startsWith("[路由] 本地模型未就绪（FAILED），降级"))
     }
 
     @Test

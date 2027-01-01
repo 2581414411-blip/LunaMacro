@@ -162,7 +162,7 @@ object LlmClientFactory {
         val p = provider.lowercase().trim()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().apply {
-            putString("${p}_api_key", encryptApiKey(apiKey))
+            putString("${p}_api_key", encryptApiKey(apiKey.trim()))
             baseUrl?.let { putString("${p}_base_url", it) }
             model?.let { putString("${p}_model", it) }
         }.apply()
@@ -400,7 +400,7 @@ object LlmClientFactory {
     /** 保存云端视觉独立 Key（加密存储） */
     fun saveVisionApiKey(context: Context, apiKey: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString("vision_api_key", encryptApiKey(apiKey)).apply()
+            .edit().putString("vision_api_key", encryptApiKey(apiKey.trim())).apply()
     }
 
     /** 云端视觉模型名（默认 qwen-vl-max） */
@@ -456,7 +456,7 @@ object LlmClientFactory {
     /** 保存 ASR 独立 Key（加密存储） */
     fun saveAsrApiKey(context: Context, apiKey: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString("asr_api_key", encryptApiKey(apiKey)).apply()
+            .edit().putString("asr_api_key", encryptApiKey(apiKey.trim())).apply()
     }
 
     /** 读取 ASR 模型（默认 paraformer-realtime-v2） */

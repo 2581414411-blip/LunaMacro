@@ -8,7 +8,6 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
-import com.nexus.agent.game.ModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,6 +34,13 @@ object LocalAsr {
      * 开启语音助手时只调用 prepare，SenseVoice 模型推迟到首次识别时才加载，
      * 避免开启瞬间在主线程加载 229M 模型导致卡顿/崩溃。
      */
+    /**
+     * 语音模型目录（1.0.4：原 ModelManager 随本地视觉一起隔离，这里只保留路径约定）。
+     * 与旧位置一致：getExternalFilesDir()/sensevoice（旧版用户已下载的模型可直接复用）。
+     */
+    private fun senseVoiceDir(context: Context): File =
+        File(context.getExternalFilesDir(null), "sensevoice")
+
     fun prepare(context: Context) {
         appContext = context.applicationContext
         assetManager = context.applicationContext.assets
@@ -52,7 +58,7 @@ object LocalAsr {
         // 1. 优先外部存储（ModelManager 下载的瘦身版模型）
         val ctx = appContext
         if (ctx != null) {
-            val dir = ModelManager.senseVoiceDir(ctx)
+            val dir = senseVoiceDir(ctx)
             val modelFile = File(dir, "model.int8.onnx")
             val tokensFile = File(dir, "tokens.txt")
             if (modelFile.exists() && modelFile.length() > 0) {
@@ -119,7 +125,7 @@ object LocalAsr {
      */
     fun isModelAvailable(context: Context): Boolean {
         try {
-            val dir = ModelManager.senseVoiceDir(context)
+            val dir = senseVoiceDir(context)
             if (File(dir, "model.int8.onnx").length() > 0 && File(dir, "tokens.txt").length() > 0) {
                 return true
             }

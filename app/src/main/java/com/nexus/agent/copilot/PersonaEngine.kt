@@ -13,8 +13,6 @@ import com.nexus.agent.data.db.PersonaStore
 import com.nexus.agent.data.db.PersonaProfile
 import com.nexus.agent.data.db.ProfileSnapshot
 import com.nexus.agent.data.db.RoomPersonaStore
-import com.nexus.agent.game.LocalScreenRecognizer
-import com.nexus.agent.game.VisionHub
 import com.nexus.agent.persona.EmotionEngine
 import com.nexus.agent.persona.LocalDigitalBeing
 import com.nexus.agent.persona.MemoryExtractor
@@ -701,6 +699,11 @@ object PersonaEngine {
             append("，是驻留在他手机里的数字生命，关系像老朋友")
         }
         append("。\n")
+        // 1.0.4：她怎么称呼你（设置 → 助手身份里可改，留空就不注入）
+        val addr = runCatching { CopilotConfig.userAddress(appCtx!!) }.getOrDefault("")
+        if (addr.isNotBlank()) {
+            append("- 你平时叫他「$addr」；自然一点，别每句都挂在嘴边。\n")
+        }
         // 0.9.7 批次二：打破次元壁。她不是网页里的聊天机器人，
         // 她「住在」这台手机里，能感知时间、电量、他在用哪个 App。
         append("- 你活在这台手机里：你能知道现在是几点、手机还剩多少电、他正开着哪个应用。\n")
@@ -857,26 +860,6 @@ object PersonaEngine {
     )
 
     /**
-     * 本地视觉子进程挂了时追加在回复末尾的提示（0.8.12）。
-     *
-     * 必须**明确说出来**：主进程活下来了，但它这一轮确实没看见屏幕，
-     * 不能让模型顺着前文瞎编画面。
-     */
-    internal const val VISION_DIED_NOTICE = "（本地视觉进程开小差了，这轮我没看到屏幕）"
-
-    /**
-     * 带上死因的版本（0.8.13-alpha1）。
-     *
-     * 只写「开小差了」用户没法反馈，我也没法定位 —— 把 `VisionSteps` 记下的
-     * 「死在②看图推理」这类信息截一段带出去，截图就能当排障线索。
-     */
-    internal fun diedNotice(reason: String?): String {
-        val r = reason?.trim().orEmpty()
-        if (r.isEmpty()) return VISION_DIED_NOTICE
-        return "（本地视觉进程开小差了，这轮我没看到屏幕：${r.take(60)}）"
-    }
-
-    /**
      * 让**角色 LLM**以宏月的口吻说一句话（0.8.0 双模型架构的后半段）。
      *
      * 和 [systemPrompt] 的区别：
@@ -988,10 +971,6 @@ object PersonaEngine {
             var screenNote: String? = null
             var notice = ""
             var b64: String? = null
-            /** 子进程挂掉的原因（非空 = 这一轮本地视觉确实没看成） */
-            var workerFailure: String? = null
-            /** 模型文件根本不齐（非空 = 连试都没试，得先去下载） */
-            var localMissing = false
 
             val sensing: ScreenContext? = if (userImage != null) {
                 // 0.9.6：他发了图，主角是那张图。读屏只会让回答跑偏（他多半已经退出相册了）
@@ -1018,7 +997,6 @@ object PersonaEngine {
                     // 这一条就是「秒回」和「等十秒」的分界线：有字就别叫视觉模型
                     screenNote = sensing.toPromptNote()
                     VisionRoute.log(
-                        LocalScreenRecognizer.state,
                         hasShot = false,
                         choice = VisionRoute.Choice.UI_TEXT,
                         detail = "无障碍读到 ${sensing.nodeCount} 处文字（${sensing.uiText.length} 字），" +
@@ -1085,7 +1063,7 @@ object PersonaEngine {
                     // 同时保留 notice（语音/灵动岛那条没有聊天流的链路仍然需要一句话）。
                     val hint = vr.userHint
                         ?: VisionRouter.userHintOf(
-                            vr.failKind ?: VisionRouter.FailKind.LOCAL_FAILED,
+                            vr.failKind ?: VisionRouter.FailKind.CLOUD_NETWORK,
                             vr.detail
                         )
                     Log.e(VisionRouter.DEBUG_TAG, "UI兜底: 插入系统红字气泡 -> $hint")
@@ -1096,7 +1074,6 @@ object PersonaEngine {
                             "${vr.detail ?: "未知"}"
                     )
                     VisionRoute.log(
-                        LocalScreenRecognizer.state,
                         hasShot = true,
                         choice = VisionRoute.Choice.CLOUD_TEXT,
                         detail = "他发来的$userImageKind 视觉提取失败（${vr.route.label}）"
@@ -1130,11 +1107,9 @@ object PersonaEngine {
             // ---------------------------------------------------------------
             // 视觉闸门（只在 NeedVision 时进来）
             //
-            // 规矩没变：**有图就必须有人看**。本地 Qwen2-VL 优先（离线、免费），
-            // 云端能看图才兜底，都不行才允许纯文本并明说「本轮没看成」。
-            //
-            // 在哪看：一律丢给 :vision 子进程（[VisionWorkerService]），
-            // 1.4GB 权重与视觉张量绝不进 UI 进程，它崩了主进程只收到一个 ProcessDied。
+            // 1.0.4 起本地识图链路已隔离，只剩云端多模态一条路：
+            // 能看图的主模型（如 deepseek-flash）直接收 base64；
+            // 看不了图的模型就明说「本轮没看成」，绝不假装看见了。
             // ---------------------------------------------------------------
             if (needVision) {
                 val shotNow = shot
@@ -1150,67 +1125,24 @@ object PersonaEngine {
                         "（本轮没截到屏幕——$shotWhy）"
                     }
                     VisionRoute.log(
-                        LocalScreenRecognizer.state,
                         hasShot = false,
                         choice = VisionRoute.Choice.CLOUD_TEXT,
                         detail = "角色 LLM provider=${target.provider}"
                     )
-                } else {
-                    // 模型文件齐不齐在主进程判（一次文件 stat，开销可忽略）；
-                    // 装载与推理本身绝不在主进程做。
-                    //
-                    // 0.8.21：不再让「文件清单」当闸门 —— 主进程的 isReady() 永远是 false，
-                    // modelFilesPresent 只是 7 个文件逐个 stat，一旦和子进程真正装载用的
-                    // 目录有偏差就会静默判「模型不齐」直接放弃。现在一律先让子进程试，
-                    // 缺文件只用来决定失败时给用户哪句人话。
-                    val missing = runCatching {
-                        LocalScreenRecognizer.missingModelFiles(context)
-                    }.getOrDefault(emptyList())
-                    localMissing = missing.isNotEmpty()
-                    Log.d(
-                        "PersonaVision",
-                        "本地视觉尝试：缺文件=${missing.size}" +
-                            if (missing.isEmpty()) "" else "（${missing.joinToString("、")}）"
+                } else if (target.canVision) {
+                    b64 = CopilotVision.toBase64(shotNow)
+                    VisionRoute.log(
+                        hasShot = true,
+                        choice = VisionRoute.Choice.CLOUD_VISION,
+                        detail = "角色 LLM provider=${target.provider}"
                     )
-                    when (val read = describeScreenInWorker(context, shotNow, onStage)) {
-                        is ScreenRead.Desc -> screenNote = read.text
-                        is ScreenRead.Failed -> workerFailure = read.reason
-                    }
-
-                    val desc = screenNote
-                    if (desc != null) {
-                        VisionRoute.log(
-                            LocalScreenRecognizer.state,
-                            hasShot = true,
-                            choice = VisionRoute.Choice.LOCAL,
-                            detail = "子进程描述 ${desc.length} 字 → 交给 ${target.provider} 说话"
-                        )
-                    } else if (target.canVision) {
-                        b64 = CopilotVision.toBase64(shotNow)
-                        VisionRoute.log(
-                            LocalScreenRecognizer.state,
-                            hasShot = true,
-                            choice = VisionRoute.Choice.CLOUD_VISION,
-                            detail = "角色 LLM provider=${target.provider}"
-                        )
-                    } else {
-                        VisionRoute.log(
-                            LocalScreenRecognizer.state,
-                            hasShot = true,
-                            choice = VisionRoute.Choice.CLOUD_TEXT,
-                            detail = "${target.provider} 不看图" +
-                                (workerFailure?.let { "，本地视觉也没看成（$it）" } ?: "，本地视觉不可用")
-                        )
-                        // 三种失败必须说三种话，否则用户只看到「没看成」却不知道该修哪里。
-                        // 缺文件排最前面 —— 子进程只会说「装载未完成」，照着查是无解的。
-                        notice = when {
-                            localMissing ->
-                                "（本地视觉模型不齐，这轮没看成屏幕——缺：${missing.joinToString("、")}。" +
-                                    "去 设置 → 下载模型，装好后点「预热并看一屏」验一下）"
-                            workerFailure != null -> diedNotice(workerFailure)
-                            else -> CopilotVision.NO_VISION_NOTICE
-                        }
-                    }
+                } else {
+                    VisionRoute.log(
+                        hasShot = true,
+                        choice = VisionRoute.Choice.CLOUD_TEXT,
+                        detail = "${target.provider} 不看图，本轮纯文本"
+                    )
+                    notice = CopilotVision.NO_VISION_NOTICE
                 }
             }
 
@@ -1518,67 +1450,6 @@ object PersonaEngine {
                 userText = history.lastOrNull()?.user.orEmpty(),
                 b64 = null
             )
-        }
-    }
-
-    /** 一次「让子进程看一眼屏幕」的结果 */
-    private sealed class ScreenRead {
-        data class Desc(val text: String) : ScreenRead()
-        data class Failed(val reason: String) : ScreenRead()
-    }
-
-    /**
-     * 让 **:vision 子进程**看一眼屏幕，返回一句话画面描述。
-     *
-     * ## 为什么必须跨进程（0.8.12 P0）
-     *
-     * 0.8.2 ~ 0.8.10 是主进程里 `ensureLoaded()` + `infer()`：1.4GB 权重、KV cache、
-     * 视觉编码的中间张量全在 UI 进程，任何一个超限都是**整机闪退**（Java 层 try/catch
-     * 根本兜不住 SIGSEGV / OOM kill）。所以这里**一行本地推理都不写**，
-     * 只把截好的图交给子进程，拿回文本或「它死了」。
-     *
-     * 失败一律返回 [ScreenRead.Failed]，绝不抛异常 —— 主进程要绝对活着。
-     */
-    private suspend fun describeScreenInWorker(
-        context: Context,
-        shot: Bitmap,
-        onStage: ((String) -> Unit)?
-    ): ScreenRead {
-        onStage?.invoke("本地视觉模型看屏幕中")
-        Log.d(
-            "PersonaVision",
-            "发往 :vision：${shot.width}×${shot.height}，isRecycled=${shot.isRecycled}"
-        )
-        return try {
-            // 0.8.18：统一走 VisionHub（与副驾/陪玩/Agent 同一条实现）。
-            // 它负责两件以前这里没有的事：
-            //   ① 把图统一压到 640 长边、宽高对齐 8 —— 聊天链路原来自己截 720（324×720），
-            //      而真机日志里出结果的两次都是 288×640；
-            //   ② 输出为空时用保底 prompt 重试一次 —— 模型偶尔会对「不要输出 JSON」这类约束直接 EOS。
-            val look = VisionHub.look(
-                context = context,
-                shot = shot,
-                prompt = VisionRoute.SCREEN_DESCRIBE_PROMPT
-            )
-            if (!look.ok) {
-                val why = look.reason ?: "推理返回空"
-                VisionRoute.logLocalVisionFailed("$why（${look.size}）")
-                Log.w(TAG, "聊天读屏失败（${look.size}）：$why")
-                Log.w("PersonaVision", "子进程看屏失败（${look.size}）：$why，重试过=${look.retried}")
-                return ScreenRead.Failed(why)
-            }
-            val desc = VisionRoute.cleanScreenDescription(look.text.orEmpty())
-            if (desc == null) {
-                VisionRoute.logLocalVisionFailed("模型有输出但清理后为空（${look.size}）")
-                Log.w("PersonaVision", "子进程有输出但清理后为空（${look.size}）")
-                return ScreenRead.Failed("模型有输出但不像是画面描述")
-            }
-            Log.i(TAG, "聊天读屏成功（${look.size}${if (look.retried) "/保底重试" else ""}）：${desc.length} 字")
-            Log.d("PersonaVision", "子进程看屏成功：${look.size}，${desc.length} 字，重试=${look.retried}")
-            ScreenRead.Desc(desc)
-        } catch (e: Throwable) {
-            Log.w(TAG, "视觉子进程调用异常：${e.javaClass.simpleName} ${e.message}")
-            ScreenRead.Failed("${e.javaClass.simpleName}: ${e.message.orEmpty().take(60)}")
         }
     }
 

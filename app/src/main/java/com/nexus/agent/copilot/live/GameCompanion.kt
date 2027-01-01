@@ -9,6 +9,7 @@ import com.nexus.agent.accessibility.NexusAccessibilityService
 import com.nexus.agent.agent.LlmClient
 import com.nexus.agent.agent.LlmClientFactory
 import com.nexus.agent.agent.ScreenCapture
+import com.nexus.agent.copilot.CopilotConfig
 import com.nexus.agent.overlay.CopilotIslandOverlay
 import com.nexus.agent.speech.TtsSpeaker
 import com.nexus.agent.userservice.NexusForegroundService
@@ -67,8 +68,10 @@ object GameCompanion {
         "com.android.settings"
     )
 
-    private const val PERSONA =
-        "你是宏月，一个二十出头、话不多但不冷场的女生，正坐在朋友旁边看他打手机游戏。" +
+    /** 人设（1.0.4：名字读设置页「助手身份」，不再写死） */
+    private fun persona(ctx: Context): String =
+        "你是${CopilotConfig.assistantName(ctx)}，一个二十出头、话不多但不冷场的女生，" +
+            "正坐在朋友旁边看他打手机游戏。" +
             "你只看屏幕，不碰他的手机，也不指挥他怎么打。"
 
     // ---------------------------------------------------------------- 状态
@@ -349,7 +352,7 @@ object GameCompanion {
         val message = LlmClient.Message(
             role = "user",
             content = listOf(
-                LlmClient.ContentPart(type = "text", text = buildPrompt(recent)),
+                LlmClient.ContentPart(type = "text", text = buildPrompt(ctx, recent)),
                 LlmClient.ContentPart(type = "image_url", imageUrl = toDataUri(bitmap))
             )
         )
@@ -359,8 +362,12 @@ object GameCompanion {
         }
     }
 
-    private fun buildPrompt(recent: List<String>): String = buildString {
-        append(PERSONA).append("\n\n")
+    private fun buildPrompt(ctx: Context, recent: List<String>): String = buildString {
+        append(persona(ctx)).append("\n")
+        // 1.0.4：她怎么称呼你
+        val addr = CopilotConfig.userAddress(ctx)
+        if (addr.isNotBlank()) append("你平时叫他「$addr」。\n")
+        append("\n")
         append("这是一张他手机屏幕上的截图（大概率是游戏画面）。看懂画面里正在发生什么，")
         append("像坐在旁边的朋友一样自然地说一句。\n\n")
         append("要求：\n")

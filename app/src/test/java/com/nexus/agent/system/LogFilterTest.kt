@@ -36,10 +36,16 @@ class LogFilterTest {
 
     @Test
     fun `视觉与灵动岛链路必须留下`() {
-        assertTrue(LogExporter.keepLine("I/VisionWorker: 视觉子进程已启动 pid=17908"))
         assertTrue(LogExporter.keepLine("W/ShizukuHealth: state=wakeup_failed, reason=still_dead"))
-        assertTrue(LogExporter.keepLine("I/LocalScreenRecognizer: 本地模型状态=READY"))
+        assertTrue(LogExporter.keepLine("I/GameCompanion: 启动"))
+        assertTrue(LogExporter.keepLine("I/VisionDebug: 路由层: ✓ 云端视觉成功"))
         assertTrue(LogExporter.keepLine("I/CopilotIsland: 灵动岛已接上副驾驶大脑"))
+    }
+
+    @Test
+    fun `已隔离的本地视觉日志不再导出`() {
+        assertFalse(LogExporter.keepLine("I/VisionWorker: 视觉子进程已启动 pid=17908"))
+        assertFalse(LogExporter.keepLine("I/LocalScreenRecognizer: 本地模型状态=READY"))
     }
 
     @Test

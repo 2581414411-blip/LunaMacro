@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.4] - 2027-01-01 · 卸掉本地识图（瘦身），加称呼与记忆管理
+
+这一版把用不到的本地识图、旧游戏自动化、旧插件 UI 整条链路隔离出包，专心做游戏陪玩；
+顺手补上两个用户反馈：能设「她怎么称呼你」，能看到并删掉她记住的东西。
+
+### 瘦身（27.6MB → 16.8MB）
+
+- 本地识图整条链路移到仓库 `isolated/`（不进 APK，源码保留）：MNN/llm so、`cpp/`、`assets/vision`、
+  `assets/stellar.apk`、`assets/knowledge`、`assets/models`、`assets/sensevoice`；
+  `ModelManager` / `VisionHub` / `VisionWorker*` / `LocalScreenRecognizer` / `game` 包等 30+ 个 Kotlin 文件。
+- `app/build.gradle.kts` 去掉 CMake（`mnn_recognizer`）与 `:vision` 子进程；包里只剩语音用的
+  `libonnxruntime.so` + `libsherpa-onnx-*.so` 与唤醒词 `assets/kws`。
+- 设置页删掉：本地模型下载/导入中心、预热并看一屏、测试视觉模型、读屏模型下拉、「云端视觉模型」整块、
+  旧「情绪陪玩」开关、导出模型初始化日志、读屏自检按钮。
+- 首页删掉「日常收集」卡片；启动不再拉起旧情绪陪玩循环；引导页去掉 Stellar/Shizuku 残留调用。
+- `VisionRouter` / `VisionRoute` / `CopilotVision` / `PersonaEngine` / `CopilotEngine` / `Executor`
+  改为纯云端多模态：角色模型能看图就直接发图，不能看就老实说「这轮没看成」（提示改用 deepseek-flash）。
+- 日志白名单：移除已隔离的视觉 TAG，加入 `GameCompanion` / `VisionRouter` / `VisionDebug` / `CopilotVision`。
+
+### 新增
+
+- 设置 → 助手身份：新增「她怎么称呼你」（最长 12 字，留空只叫「你」）。
+  写入 `PersonaEngine` 人设提示词与 `GameCompanion` 陪玩提示词，改完下一句生效。
+- 设置 → 记忆管理：列出长期记忆（权重排序，最多显示 200 条）、单条删除、清空全部长期记忆、
+  清空最近对话（滑窗 + 摘要）；删完立即 `reloadMemories()`，下一句不再带着旧记忆。
+
+### 修正
+
+- 保存 API Key（主 / 视觉 / ASR）时去掉首尾空白 —— 之前从别处复制带空格/换行会直接 401。
+- 设置页隐私说明改为如实表述：陪玩/看图时截图会发到用户配置的云端模型。
+
 ## [1.0.3] - 2027-01-01 · 停注入，只做游戏陪玩（眼 + 嘴）
 
 这一版把「动手」关了，把「看」和「说」做起来。

@@ -33,18 +33,13 @@ android {
         applicationId = "com.nexus.agent"
         minSdk = 24
         targetSdk = 36
-        versionCode = 141
-        versionName = "1.0.3"
+        versionCode = 142
+        versionName = "1.0.4"
 
         // 沙盒构建不限制 ABI（且不打包 so），正式构建仍只出 arm64-v8a
         if (!lunaSandbox) {
             ndk {
                 abiFilters += "arm64-v8a"
-            }
-            externalNativeBuild {
-                cmake {
-                    cppFlags += "-std=c++11"
-                }
             }
         }
     }
@@ -119,17 +114,10 @@ android {
         aidl = true
     }
 
-    // CMakeLists 里的 IMPORTED_LOCATION 写死指向 jniLibs/arm64-v8a 的 ELF。
-    // 沙盒构建若照跑，会为 x86_64 编译却链接 arm64 的 so —— 链接器直接报 incompatible。
-    // 所以沙盒必须整块跳过，不是"编译完再过滤"。
-    if (!lunaSandbox) {
-        externalNativeBuild {
-            cmake {
-                path = file("src/main/cpp/CMakeLists.txt")
-                version = "3.30.5"
-            }
-        }
-    }
+    // 1.0.4 起不再编译 native 视觉库（mnn_recognizer）：本地识图整条链路连同
+    // cpp/ 源码一起隔离到 isolated/ 了（见 isolated/README.md），包里只剩
+    // sherpa-onnx / onnxruntime 两个语音用的 so。恢复时把 isolated/cpp 拷回
+    // src/main/cpp 并在这里加回 externalNativeBuild 块即可。
 
     sourceSets {
         getByName("main") {
@@ -139,7 +127,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("mnn", "weight", "mtok", "json")
+        noCompress += listOf("json")
     }
 
     /**

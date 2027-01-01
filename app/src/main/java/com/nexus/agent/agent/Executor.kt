@@ -8,9 +8,6 @@ import com.nexus.agent.audit.AuditEntry
 import com.nexus.agent.audit.AuditLogger
 import com.nexus.agent.agent.tools.ToolRegistry
 import com.nexus.agent.agent.tools.ToolSupport
-import com.nexus.agent.game.LocalScreenRecognizer
-import com.nexus.agent.game.ModelManager
-import com.nexus.agent.game.VisionHub
 import com.nexus.agent.input.ShizukuManager
 import com.nexus.agent.plugin.PluginScope
 import com.nexus.agent.safety.SafetyPolicy
@@ -244,29 +241,9 @@ object Executor {
             val isVision = observe.screenshot != null
 
             // 2a. 本地优先：子目标模式 + 截图场景 + 本地模型可用 → 本地决策，不花 token
-            var localTool: String? = null
-            var localArgs: Map<String, Any?> = emptyMap()
-            if (isVision && subGoal != null && localAttempts < MAX_LOCAL_ATTEMPTS) {
-                val bmp = screenshotBitmap(observe)
-                if (bmp != null) {
-                    onThinking?.invoke("[$step] 本地模型判断下一步…")
-                    val local = LocalActionPlanner.propose(
-                        goal = subGoal,
-                        stateDesc = TaskStateMachine.describe(),
-                        bitmap = bmp
-                    )
-                    if (!bmp.isRecycled) bmp.recycle()
-                    if (local != null) {
-                        localTool = local.tool
-                        localArgs = local.args
-                        localHits++
-                    } else {
-                        localAttempts++
-                    }
-                } else {
-                    localAttempts++
-                }
-            }
+            // 1.0.4：本地视觉已隔离，子目标不再走本地模型预决策
+            val localTool: String? = null
+            val localArgs: Map<String, Any?> = emptyMap()
 
             val toolName: String
             val args: Map<String, Any?>
@@ -519,23 +496,7 @@ object Executor {
      *
      * 模型未就绪时直接返回 null，状态机会据 UI 文本尽力识别，不会因此报错。
      */
-    private suspend fun captureStateHint(): String? {
-        // 0.8.13-alpha11：改走 :vision 子进程（主进程禁止装载模型）
-        val ctx = ShizukuManager.appContext() ?: return null
-        if (!ModelManager.isVisionModelReady(ctx)) return null
-        val bmp = try {
-            ScreenCapture.captureBitmap(1280)
-        } catch (e: Throwable) {
-            Log.w(TAG, "状态识别截图失败：${e.message}")
-            null
-        } ?: return null
-        return try {
-            VisionHub.look(ctx, bmp, STATE_HINT_PROMPT).text
-        } catch (e: Throwable) {
-            Log.w(TAG, "本地视觉界面描述失败：${e.message}")
-            null
-        }
-    }
+    private suspend fun captureStateHint(): String? = null
 
     /** 工具结果是否算成功（沿用 executeTool 内部那套前缀判断） */
     private fun isSuccessResult(result: String): Boolean =

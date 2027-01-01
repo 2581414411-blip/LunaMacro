@@ -21,6 +21,13 @@ object CopilotConfig {
     private const val KEY_ASSISTANT_NAME = "assistant_name"
 
     /**
+     * 她怎么称呼你（1.0.4）。
+     *
+     * 和「助手名称」是两回事：那个是**她**叫什么，这个是**她叫你**什么。
+     */
+    private const val KEY_USER_ADDRESS = "user_address"
+
+    /**
      * 自我学习总开关（0.9.11）。
      *
      * 默认 **false**：这东西会采集操作行为，不可能是「默认帮你开」的选项。
@@ -493,6 +500,30 @@ object CopilotConfig {
         val clean = name.trim().replace("\n", "").replace("\r", "")
         if (clean.length > NAME_MAX_LEN) return false
         prefs(context).edit().putString(KEY_ASSISTANT_NAME, clean).apply()
+        return true
+    }
+
+    /**
+     * 她怎么称呼你（1.0.4）。空串 = 没设置，提示词里不注入这句称呼。
+     *
+     * 读的时候清掉换行/首尾空白，避免用户从别处粘进来带换行的烂数据。
+     */
+    fun userAddress(context: Context): String {
+        return prefs(context).getString(KEY_USER_ADDRESS, "")
+            ?.replace("\n", "")
+            ?.replace("\r", "")
+            ?.trim()
+            .orEmpty()
+    }
+
+    /**
+     * 设置她怎么称呼你。返回是否被接受（空串 = 清掉称呼，返回 true）。
+     * 超过 [NAME_MAX_LEN] 个字直接拒绝，和助手名保持同一上限。
+     */
+    fun setUserAddress(context: Context, address: String): Boolean {
+        val clean = address.trim().replace("\n", "").replace("\r", "")
+        if (clean.length > NAME_MAX_LEN) return false
+        prefs(context).edit().putString(KEY_USER_ADDRESS, clean).apply()
         return true
     }
 

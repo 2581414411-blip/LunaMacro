@@ -33,8 +33,6 @@ object ToolRegistry {
         MultiTouchTool,
         PlayMacroTool,
         ListMacrosTool,
-        StartGameAutoTool,
-        StopGameAutoTool,
         WebSearchTool,
         ScheduleTool
     )

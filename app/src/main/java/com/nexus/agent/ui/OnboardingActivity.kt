@@ -46,7 +46,6 @@ import androidx.core.content.ContextCompat
 import com.nexus.agent.accessibility.NexusAccessibilityService
 import com.nexus.agent.input.ShizukuManager
 import com.nexus.agent.system.RomProfile
-import com.nexus.agent.system.StellarInstaller
 import com.nexus.agent.ui.theme.NexusAgentTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,7 +70,6 @@ class OnboardingActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ShizukuManager.init(applicationContext)
 
         setContent {
             NexusAgentTheme {

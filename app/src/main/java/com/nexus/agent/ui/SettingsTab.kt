@@ -116,11 +116,6 @@ import com.nexus.agent.overlay.CopilotIslandOverlay
 import com.nexus.agent.speech.PinyinConverter
 import com.nexus.agent.speech.VoiceAssistant
 import com.nexus.agent.speech.WakeWordConfig
-import com.nexus.agent.game.DailyCollector
-import com.nexus.agent.game.ModelManager
-import com.nexus.agent.game.VisionHub
-import com.nexus.agent.game.VisionSelfCheck
-import com.nexus.agent.game.VisionWorkerClient
 import com.nexus.agent.util.UpdateChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -158,21 +153,16 @@ internal fun SettingsTab(
     var showAsrDialog by remember { mutableStateOf(false) }
     var asrKeyConfigured by remember { mutableStateOf(LlmClientFactory.getAsrApiKey(context).isNotBlank()) }
 
-    // 副驾驶视觉模型：默认跟随主 provider（之前写死 qwen-vl，导致配了 Key 也用不上）
-    var visionProvider by remember { mutableStateOf(LlmClientFactory.getEffectiveVisionProvider(context)) }
-    var visionMenu by remember { mutableStateOf(false) }
-
-    // 0.9.7 批次二：独立的云端视觉配置（发图时优先用它提取描述）
-    var showVisionConfigDialog by remember { mutableStateOf(false) }
-    var visionKeyConfigured by remember { mutableStateOf(LlmClientFactory.getVisionApiKey(context).isNotBlank()) }
-
     // 助手名字（0.7.11）：显示名 + 提示词里的自称，改了立即生效，不用重启
     var assistantName by remember { mutableStateOf(CopilotConfig.assistantName(context)) }
     var nameError by remember { mutableStateOf("") }
 
-    // 灵动岛 / 情绪陪玩（0.7.11 从副驾驶页挪过来：那个页面已改成聊天流）
+    // 她怎么称呼你（1.0.4）：空 = 不注入称呼，只叫「你」
+    var userAddress by remember { mutableStateOf(CopilotConfig.userAddress(context)) }
+    var addressError by remember { mutableStateOf("") }
+
+    // 灵动岛（0.7.11 从副驾驶页挪过来：那个页面已改成聊天流）
     var islandEnabled by remember { mutableStateOf(CopilotConfig.isIslandEnabled(context)) }
-    var companionEnabled by remember { mutableStateOf(CopilotConfig.isCompanionEnabled(context)) }
 
     LaunchedEffect(Unit) { permissionText = onPermissionStatus() }
 
@@ -186,7 +176,7 @@ internal fun SettingsTab(
         Text("助手身份", style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            "给它起个名字，陪玩弹幕里它就用这个名字自称",
+            "给她起个名字，陪玩弹幕里它就用这个名字自称；下面还能设她怎么称呼你",
             style = MaterialTheme.typography.bodySmall,
             color = LunaOnSurfaceVariant
         )
@@ -222,6 +212,37 @@ internal fun SettingsTab(
             )
         }
 
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = userAddress,
+            onValueChange = { raw ->
+                val clean = raw.replace("\n", "").replace("\r", "")
+                userAddress = clean
+                addressError = if (clean.trim().isEmpty()) {
+                    "" // 空 = 清掉称呼，不算错误
+                } else if (!CopilotConfig.setUserAddress(context, clean)) {
+                    "称呼最长 12 个字"
+                } else {
+                    ""
+                }
+            },
+            label = { Text("她怎么称呼你", fontSize = 12.sp) },
+            placeholder = { Text("留空 = 只叫你「你」", fontSize = 13.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (addressError.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(addressError, style = MaterialTheme.typography.bodySmall, color = LunaErrFg)
+        } else {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "她说话和陪玩时会这么叫你（比如「阿明」「老板」），留空就正常叫你「你」",
+                style = MaterialTheme.typography.bodySmall,
+                color = LunaOnSurfaceVariant
+            )
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
 
         // 灵动岛：开着才有顶部胶囊（0.7.11 支持拖动 + 左右吸附）
@@ -244,31 +265,6 @@ internal fun SettingsTab(
                     }
                 } else {
                     CopilotIslandOverlay.hide()
-                }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        SettingSwitchRow(
-            title = "情绪陪玩",
-            desc = "画面突变（死亡 / 爆炸 / 秀操作）时自动发弹幕",
-            checked = companionEnabled,
-            onCheckedChange = { on ->
-                companionEnabled = on
-                CopilotConfig.setCompanionEnabled(context, on)
-                if (on) {
-                    if (!CopilotIslandOverlay.isShowing()) CopilotIslandOverlay.show(context)
-                    CopilotEngine.start(context)
-                    if (!NexusAccessibilityService.isServiceRunning(context)) {
-                        Toast.makeText(
-                            context,
-                            "提示：情绪陪玩靠无障碍截图，请先在首页开启无障碍",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                } else {
-                    CopilotEngine.stop()
                 }
             }
         )
@@ -334,7 +330,7 @@ internal fun SettingsTab(
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             "隐私熔断：前台是银行 / 支付 / 证券 / 密码类应用时自动停止截屏，离开后恢复；" +
-                "截图只在内存里分析，不上传。",
+                "陪玩/看图时截图会发给你配置的云端模型分析，除此之外不上传、不保存。",
             style = MaterialTheme.typography.bodySmall,
             color = LunaOnSurfaceVariant,
             lineHeight = 17.sp
@@ -442,208 +438,6 @@ internal fun SettingsTab(
                 }
             )
         }
-
-        // 视觉模型实拍测试（0.8.2）：真的截当前屏幕 → 真的跑本地视觉模型 → 原文照给。
-        // 对话里「不读屏」时，先用它把「模型不行」和「路由不行」分开，
-        // 不用装 adb、不用抓 logcat。
-        var visionTesting by remember { mutableStateOf(false) }
-        var visionInferResult by remember { mutableStateOf<String?>(null) }
-        // 一键预热 + 端到端自检（0.8.20）：装载 → 截一屏 → 本地描述 → 把模型原话交出来。
-        // 以前只有「预热」和「测试视觉模型」两个按钮，前者看不到结果，后者走的是另一套截图逻辑，
-        // 所以「测试能出、对话不能出」这问题一直没法自证。现在点一下就把整条链路的每一步摆出来。
-        var warming by remember { mutableStateOf(false) }
-        var warmResult by remember { mutableStateOf<String?>(null) }
-        Spacer(modifier = Modifier.height(8.dp))
-        LunaOutlinedButton(
-            onClick = {
-                if (!warming) {
-                    warming = true
-                    warmResult = "正在装载模型并看一屏，请稍等…"
-                    scope.launch {
-                        warmResult = runCatching { VisionHub.diagnose(context) }
-                            .getOrElse { "自检没跑起来：${it.javaClass.simpleName} ${it.message}" }
-                        warming = false
-                    }
-                }
-            },
-            enabled = !warming
-        ) { Text(if (warming) "装载 + 看屏中…（首次约 1.3GB）" else "预热并看一屏（端到端自检）") }
-        warmResult?.let { msg ->
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                msg,
-                style = MaterialTheme.typography.labelSmall,
-                color = LunaOnSurfaceVariant,
-                lineHeight = 16.sp
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        LunaOutlinedButton(
-            onClick = {
-                if (!visionTesting) {
-                    visionTesting = true
-                    scope.launch {
-                        // 0.8.6：这段危险操作跑在独立进程（:vision），
-                        // 它再崩也带不走主 App —— 之前「点一下就闪回桌面」就是主进程被一起收走了。
-                        val outcome = runCatching {
-                            VisionWorkerClient.testInfer(context)
-                        }.getOrNull()
-                        visionTesting = false
-                        visionInferResult = when (outcome) {
-                            is VisionWorkerClient.Outcome.Done -> outcome.text
-                            is VisionWorkerClient.Outcome.ProcessDied -> buildString {
-                                appendLine("❌ 视觉子进程被终止")
-                                appendLine("原因：${outcome.reason}")
-                                appendLine()
-                                appendLine("宏月主体这次没有崩——视觉这段是故意关在独立进程里跑的。")
-                                append("下一步：设置 → 读屏自检，看「上次 native 调用」写的是什么，")
-                                append("或导出模型初始化日志发我。")
-                            }
-                            null -> "测试没跑起来（看日志 VisionWorker）"
-                        }
-                    }
-                }
-            },
-            enabled = !visionTesting
-        ) { Text(if (visionTesting) "测试中…（首次要装载模型）" else "测试视觉模型（截图并描述）") }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            "截一张当前屏幕直接喂给本地视觉模型，把模型原文原样给你看；" +
-                "首次会装载 1.3GB 模型，可能等 10~60 秒。",
-            style = MaterialTheme.typography.labelSmall,
-            color = LunaOnSurfaceVariant,
-            lineHeight = 16.sp
-        )
-        visionInferResult?.let { text ->
-            AlertDialog(
-                onDismissRequest = { visionInferResult = null },
-                title = { Text("测试视觉模型") },
-                text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(
-                            text,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { visionInferResult = null }) { Text("知道了") }
-                }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 副驾驶读屏用的 provider：显式指定过就用它，否则跟随主模型
-        val visionModel = LlmClientFactory.getConfig(context, visionProvider).third
-        val visionCapable = LlmClientFactory.supportsVision(visionProvider, visionModel)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                LunaOutlinedButton(onClick = { visionMenu = true }) {
-                    Text("读屏模型：$visionProvider")
-                }
-                DropdownMenu(
-                    expanded = visionMenu,
-                    onDismissRequest = { visionMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("跟随主模型（${LlmClientFactory.getProvider(context)}）") },
-                        onClick = {
-                            LlmClientFactory.clearVisionProvider(context)
-                            visionProvider = LlmClientFactory.getEffectiveVisionProvider(context)
-                            visionMenu = false
-                        }
-                    )
-                    listOf("qwen-vl", "qwen", "openai", "deepseek").forEach { p ->
-                        DropdownMenuItem(
-                            text = { Text(p) },
-                            onClick = {
-                                LlmClientFactory.saveVisionProvider(context, p)
-                                visionProvider = p
-                                visionMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                if (visionCapable) "● 可读屏" else "○ 纯文本",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Text(
-            if (visionCapable) {
-                "陪玩看屏用这个模型；发图不经过这里，走下面的云端视觉模型"
-            } else {
-                "该模型不支持图片，副驾驶会以纯文本回答（不读屏）"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 0.9.7 批次二：独立的云端视觉模型（发图时优先用它提取描述，再喂给纯文本主模型）
-        Text("云端视觉模型（可选）", style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            "主模型是纯文本（如 deepseek-chat）时，你发图它看不来。这里配一个能看图的云端模型" +
-                "（如 qwen-vl-max），发图时会先把图片转成文字描述，再交给主模型。不配则回退本地视觉。",
-            style = MaterialTheme.typography.bodySmall,
-            color = LunaOnSurfaceVariant,
-            lineHeight = 17.sp
-        )
-        // 0.9.10：把「为什么看不了图」直接写在配置入口旁边，别让它只出现在日志里。
-        // 只对「主模型本身不能看图、视觉 Key 也没配」这一种情况报警 ——
-        // 用 qwen-vl 当主模型的用户看到红字只会困惑。
-        run {
-            val mainProvider = LlmClientFactory.getProvider(context)
-            val mainModel = LlmClientFactory.getConfig(context, mainProvider).third
-            val mainCanVision = LlmClientFactory.supportsVision(mainProvider, mainModel)
-            if (!mainCanVision && !visionKeyConfigured) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(LunaErrBg)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        "💡 提示：主模型若为 DeepSeek，必须在此处配置通义千问的 Key 才能看图。" +
-                            "（当前主模型：$mainProvider / $mainModel，纯文本）",
-                        fontSize = 12.sp,
-                        color = LunaErrFg,
-                        lineHeight = 17.sp
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LunaOutlinedButton(onClick = { showVisionConfigDialog = true }) {
-                Text("配置云端视觉")
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                when {
-                    visionKeyConfigured ->
-                        "${LlmClientFactory.getVisionModel(context)} · Key 尾号 " +
-                            LlmClientFactory.getVisionApiKey(context).takeLast(4)
-                    LlmClientFactory.hasUsableVision(context) ->
-                        "复用主模型视觉 · ${LlmClientFactory.getProvider(context)}"
-                    else -> "未配置（发图回退本地视觉）"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = LunaOnSurfaceVariant,
-                lineHeight = 16.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
 
         // 跨端接入（0.9.0 批次四）：给手表 / 鸿蒙 NEXT / PC 用的本地 HTTP 接口。
         // 默认关；打开时自动生成 12 位 Token，界面上看得到、能复制、能重置。
@@ -780,6 +574,11 @@ internal fun SettingsTab(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        // 记忆管理（1.0.4）：看/删长期记忆
+        MemorySection(context)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         // 自我学习（0.9.11）与外挂记忆（0.9.13）—— 0.9.38 起整块移除。
         // 方向改为「离线用 AVD 沙盒采数据、训练专用指令集」，运行时不再从用户操作里学，
         // 也不再拿轨迹池攒记忆资产。界面入口与后台排程一起停（见 UiFeatureFlags
@@ -823,57 +622,6 @@ internal fun SettingsTab(
             LunaButton(onClick = { LogExporter.export(context) }) {
                 Text("一键导出日志")
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            // 0.7.12：视觉模型单独一份现场报告（模型目录 / 6 个文件 / 4 个 so / 堆栈），
-            // logcat 里只有一行 Log.e，真机排障时根本看不出缺什么。
-            LunaOutlinedButton(onClick = {
-                if (!LogExporter.exportVisionInit(context)) {
-                    Toast.makeText(context, "模型初始化日志生成失败", Toast.LENGTH_SHORT).show()
-                }
-            }) { Text("导出模型初始化日志") }
-        }
-        // 读屏自检（0.8.0-alpha2）：一口气查无障碍 → 截图 → 视觉模型，
-        // 直接给结论。用户反馈「读不了屏」时不用装 adb 抓 logcat。
-        var visionCheck by remember { mutableStateOf<String?>(null) }
-        var checking by remember { mutableStateOf(false) }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LunaOutlinedButton(
-                onClick = {
-                    if (!checking) {
-                        checking = true
-                        scope.launch {
-                            val report = runCatching { VisionSelfCheck.run(context) }.getOrNull()
-                            checking = false
-                            visionCheck = report?.toText()
-                                ?: "自检没跑起来（看日志 VisionSelfCheck）"
-                        }
-                    }
-                },
-                enabled = !checking
-            ) { Text(if (checking) "自检中…" else "读屏自检") }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                "查无障碍 / 截图 / 视觉模型，一条结论说明为什么读不了屏",
-                style = MaterialTheme.typography.labelSmall,
-                color = LunaOnSurfaceVariant
-            )
-        }
-        visionCheck?.let { text ->
-            AlertDialog(
-                onDismissRequest = { visionCheck = null },
-                title = { Text("读屏自检") },
-                text = {
-                    Text(
-                        text,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { visionCheck = null }) { Text("知道了") }
-                }
-            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row {
@@ -917,11 +665,6 @@ internal fun SettingsTab(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // 本地模型（瘦身版 APK 需下载）
-        ModelDownloadSection()
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -983,20 +726,6 @@ internal fun SettingsTab(
         )
     }
 
-    if (showVisionConfigDialog) {
-        VisionConfigDialog(
-            context = context,
-            onDismiss = { showVisionConfigDialog = false },
-            onSave = { model, apiKey, baseUrl ->
-                if (model.isNotEmpty()) LlmClientFactory.saveVisionModel(context, model)
-                LlmClientFactory.saveVisionApiKey(context, apiKey)
-                if (baseUrl.isNotEmpty()) LlmClientFactory.saveVisionBaseUrl(context, baseUrl)
-                visionKeyConfigured = LlmClientFactory.getVisionApiKey(context).isNotBlank()
-                showVisionConfigDialog = false
-            }
-        )
-    }
-
     if (showSafetyConfirm) {
         AlertDialog(
             onDismissRequest = { showSafetyConfirm = false },
@@ -1029,489 +758,6 @@ internal fun SettingsTab(
  */
 internal fun isNewerVersion(remote: String, current: String): Boolean =
     UpdateChecker.isNewer(remote, current)
-
-/**
- * 模型中心（0.8.13-alpha7）：**选方案 → 产出 → 安装** 三步。
- *
- * 为什么改成三段：以前每个按钮都是「点一下直接往 models/ 里覆盖」，
- * 中途失败就留下半新半旧的混装包 —— 真机上「混装」就是这么来的，
- * 而且崩了完全看不出原因。现在下载只写暂存区，安装才动正式目录，
- * 旧文件先备份、失败自动回滚。
- *
- * 另外 alpha5 有个设计错误：把修复按钮放进 `if (!visionReady)` 里，
- * 结果模型文件齐全的用户（最需要修的那批）根本看不到按钮。这里不再犯。
- */
-@Composable
-private fun ModelDownloadSection() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var visionReady by remember { mutableStateOf(ModelManager.isVisionModelReady(context)) }
-    var senseVoiceReady by remember { mutableStateOf(ModelManager.isSenseVoiceReady(context)) }
-    var bundle by remember { mutableStateOf(ModelManager.detectVisionBundle(context)) }
-    // 0.8.13-alpha8：embedding 到底内嵌还是要单独文件 —— 这是「装载成功但一推理就 abort」的真凶
-    var embedding by remember { mutableStateOf(ModelManager.embeddingMode(context)) }
-    var busy by remember { mutableStateOf(ModelManager.downloading || ModelManager.importing) }
-    var progress by remember { mutableStateOf(ModelManager.lastStage) }
-    var fraction by remember { mutableStateOf(-1f) }
-    var showLinks by remember { mutableStateOf(false) }
-
-    // 默认替用户选好当前最该做的那一步
-    var plan by remember {
-        mutableStateOf(
-            when {
-                // 缺 embedding 文件：别的都做了也白搭，一推理就崩
-                ModelManager.embeddingMode(context) == ModelManager.EmbeddingMode.SEPARATE_MISSING ->
-                    ModelManager.ModelPlan.MODELSCOPE_EMBEDDING
-                // 已经有一套完整文件 → 最小改动
-                ModelManager.isVisionModelReady(context) -> ModelManager.ModelPlan.VISUAL_ONLY
-                // 什么都没有 → 整包
-                else -> ModelManager.ModelPlan.MODELSCOPE_FULL
-            }
-        )
-    }
-    var staged by remember { mutableStateOf(ModelManager.stagedState(context, plan)) }
-    var backup by remember { mutableStateOf(ModelManager.lastBackup(context)) }
-
-    fun refresh() {
-        visionReady = ModelManager.isVisionModelReady(context)
-        senseVoiceReady = ModelManager.isSenseVoiceReady(context)
-        bundle = ModelManager.detectVisionBundle(context)
-        embedding = ModelManager.embeddingMode(context)
-        staged = ModelManager.stagedState(context, plan)
-        backup = ModelManager.lastBackup(context)
-    }
-
-    // 切方案要重算暂存状态，否则会显示上一个方案的结果
-    LaunchedEffect(plan) { staged = ModelManager.stagedState(context, plan) }
-
-    val importZipLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: android.net.Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            busy = true
-            fraction = -1f
-            progress = "准备导入…"
-            val ok = ModelManager.importZip(context, uri) { p, stage ->
-                fraction = p
-                progress = stage
-            }
-            busy = false
-            refresh()
-            fraction = if (ok) 1f else -1f
-            if (ok) progress = "● 导入完成，本地模型已就绪"
-            Toast.makeText(context, if (ok) "模型导入完成" else progress, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val importFolderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri: android.net.Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            busy = true
-            fraction = -1f
-            progress = "准备导入…"
-            val ok = ModelManager.importFolder(context, uri) { p, stage ->
-                fraction = p
-                progress = stage
-            }
-            busy = false
-            refresh()
-            fraction = if (ok) 1f else -1f
-            if (ok) progress = "● 导入完成，本地模型已就绪"
-            Toast.makeText(context, if (ok) "模型导入完成" else progress, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    Column {
-        // ---------------- 现状 ----------------
-        Text(
-            "视觉模型：" + when {
-                !visionReady -> "○ 未下载"
-                bundle == ModelManager.VisionBundle.MODELSCOPE -> "● 已就绪（魔搭官方包）"
-                bundle == ModelManager.VisionBundle.LUNAR -> "● 文件齐全（LunaMacro 包，版本不配套）"
-                bundle == ModelManager.VisionBundle.MIXED -> "● 文件齐全（两套混装，会崩）"
-                else -> "● 文件齐全（来源未知）"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            "语音模型：" + (if (senseVoiceReady) "● 已就绪" else "○ 未下载"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            "模型来源：" + bundle.label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            bundle.advice,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        // 0.8.13-alpha8：embedding 状态单独报一行。
-        // 「缺 embeddings_bf16.bin」是这个 BUG 里最阴的一个 —— 装载成功、日志干净，
-        // 只有真正推理时 fseeko(null) 才 abort，不看这一行根本想不到。
-        Text(
-            "embedding：" + embedding.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = when (embedding) {
-                ModelManager.EmbeddingMode.SEPARATE_MISSING -> LunaErrFg
-                ModelManager.EmbeddingMode.UNKNOWN -> LunaWarnFg
-                else -> LunaOkFg
-            },
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        // ---------------- 进度 ----------------
-        if (busy) {
-            Spacer(modifier = Modifier.height(10.dp))
-            if (fraction >= 0f) {
-                LinearProgressIndicator(
-                    progress = { fraction.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outline
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-            Text(
-                progress.ifEmpty { "准备中…" },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                "下载/导入期间请保持应用在前台",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        // ---------------- ① 选方案 ----------------
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            "① 选择一个方案",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        ModelManager.ModelPlan.entries.forEach { p ->
-            PlanOptionRow(
-                plan = p,
-                selected = p == plan,
-                enabled = !busy,
-                onClick = { plan = p }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        // ---------------- ② 产出 ----------------
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            "② 产出（下载到暂存区，不动正式目录）",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        val stagedReady = staged is ModelManager.Staged.Ready
-        Text(
-            when (val s = staged) {
-                is ModelManager.Staged.Ready ->
-                    "✓ 已产出 " + s.fileCount + " 个文件 / " + (s.bytes / 1024 / 1024) + "MB，可以安装了"
-                is ModelManager.Staged.Empty ->
-                    if (s.partialBytes > 0) {
-                        "下了一半（" + (s.partialBytes / 1024 / 1024) + "MB），点下面的按钮可续传"
-                    } else {
-                        "还没下载"
-                    }
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = if (stagedReady) LunaOkFg else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LunaOutlinedButton(
-            onClick = {
-                scope.launch {
-                    busy = true
-                    fraction = -1f
-                    val ok = ModelManager.producePlan(context, plan) { p, s ->
-                        fraction = p
-                        progress = s
-                    }
-                    busy = false
-                    refresh()
-                    if (!ok) fraction = -1f
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                if (stagedReady) "重新下载（" + plan.title + "）"
-                else "下载到暂存区（" + plan.title + "）"
-            )
-        }
-
-        // ---------------- ③ 安装 ----------------
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            "③ 安装（覆盖正式目录，旧文件先备份）",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            "会替换 " + (plan.webFiles?.size ?: 7) + " 个文件；先备份旧的，装失败自动回滚，" +
-                "不会再出现半新半旧的混装包。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LunaButton(
-            onClick = {
-                scope.launch {
-                    busy = true
-                    fraction = -1f
-                    val r = ModelManager.installStaged(context, plan) { p, s ->
-                        fraction = p
-                        progress = s
-                    }
-                    busy = false
-                    refresh()
-                    when (r) {
-                        is ModelManager.InstallResult.Ok -> {
-                            fraction = 1f
-                            progress = "● 安装完成（" + r.replaced + " 个文件），去点「测试视觉模型」"
-                            Toast.makeText(context, "模型已安装", Toast.LENGTH_SHORT).show()
-                        }
-                        is ModelManager.InstallResult.Failed -> {
-                            fraction = -1f
-                            progress = "安装失败：" + r.reason
-                        }
-                    }
-                }
-            },
-            enabled = !busy && stagedReady,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("安装并生效")
-        }
-        backup?.let { name ->
-            Spacer(modifier = Modifier.height(2.dp))
-            LunaTextButton(
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        val ok = ModelManager.rollbackLastInstall(context)
-                        busy = false
-                        refresh()
-                        fraction = -1f
-                        progress = if (ok) "● 已回滚到备份 " + name else "没有可回滚的备份"
-                        Toast.makeText(
-                            context,
-                            if (ok) "已回滚到 " + name else "没有备份",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                },
-                enabled = !busy
-            ) {
-                Text("回滚到上一次备份（" + name + "）")
-            }
-        }
-
-        // ---------------- 语音模型 / 手动导入 ----------------
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            "语音模型 / 手动导入",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        if (!busy) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LunaOutlinedButton(
-                    onClick = { importZipLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("导入 zip")
-                }
-                LunaOutlinedButton(
-                    onClick = { importFolderLauncher.launch(null) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("导入文件夹")
-                }
-            }
-            if (!senseVoiceReady) {
-                Spacer(modifier = Modifier.height(6.dp))
-                LunaTextButton(
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            fraction = -1f
-                            progress = "连接下载源…"
-                            val ok = ModelManager.ensureModels(context) { p, stage ->
-                                fraction = p
-                                progress = stage
-                            }
-                            busy = false
-                            refresh()
-                            fraction = if (ok) 1f else -1f
-                            progress = if (ok) "● 语音模型已就绪" else progress
-                        }
-                    },
-                    enabled = !busy
-                ) {
-                    Text("下载语音模型（SenseVoice，约 229MB）")
-                }
-            }
-        }
-        if (progress.isNotEmpty() && !busy) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                progress,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        LunaTextButton(onClick = { showLinks = !showLinks }) {
-            Text(if (showLinks) "收起手动下载链接" else "手动下载链接（外部下载器更快）")
-        }
-        if (showLinks) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                "用 IDM / 迅雷 / aria2 / 浏览器下好 zip，回到本页点「导入 zip」即可，不用连 App 的网络。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            ManualLinkGroup(
-                title = "视觉模型 models.zip（约 1.3GB）",
-                zipName = ModelManager.VISION_ZIP_NAME
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            ManualLinkGroup(
-                title = "语音模型 sensevoice.zip（约 229MB）",
-                zipName = ModelManager.SENSEVOICE_ZIP_NAME
-            )
-        }
-    }
-}
-
-/**
- * 一个方案选项（单选卡片）。
- *
- * 不用 border：项目基调是无硬边框，选中靠底色 + 左侧实心圆点区分。
- */
-@Composable
-private fun PlanOptionRow(
-    plan: ModelManager.ModelPlan,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(12.dp)
-    val bg = if (selected) LunaSurfaceAlt else LunaSurface
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(enabled = enabled) { onClick() },
-        shape = shape,
-        color = bg
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Text(
-                if (selected) "●" else "○",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (selected) LunaPrimary else LunaOnSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        plan.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        // 用十进制换算：魔搭页面上写的是 376MB，这里跟着显示 377MB，
-                        // 按 1024 算会变成 359MB，用户会以为下的不是同一个东西
-                        if (plan.bytes >= 1_000_000_000L) {
-                            "%.2fGB".format(plan.bytes / 1_000_000_000.0)
-                        } else {
-                            (plan.bytes / 1_000_000L).toString() + "MB"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LunaOnSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    plan.summary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LunaOnSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ManualLinkGroup(title: String, zipName: String) {
-    val context = LocalContext.current
-    Column {
-        Text(
-            title,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        ModelManager.manualUrls(zipName).forEachIndexed { i, url ->
-            val label = if (i == 0) "推荐" else if (i == ModelManager.manualUrls(zipName).lastIndex) "官方" else "备用"
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "[$label] $url",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                LunaTextButton(onClick = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                        as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("url", url))
-                    Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
-                }) { Text("复制") }
-                LunaTextButton(onClick = {
-                    try {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                        )
-                    } catch (e: Throwable) {
-                        Toast.makeText(context, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text("打开") }
-            }
-        }
-    }
-}
 
 @Composable
 fun LlmConfigDialog(
@@ -1633,89 +879,6 @@ fun AsrConfigDialog(
         },
         confirmButton = {
             LunaTextButton(onClick = { onSave(apiKey.trim(), model.trim()) }) {
-                Text("保存")
-            }
-        },
-        dismissButton = {
-            LunaTextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-/**
- * 0.9.7 批次二：独立的云端视觉配置对话框。
- *
- * 三个输入：模型下拉（qwen-vl-max / qwen-vl-plus / gpt-4o）+ 视觉专用 Key + Base URL。
- * Key 留空 = 不配云端视觉，发图时回退本地视觉（或复用主模型视觉）。
- */
-@Composable
-fun VisionConfigDialog(
-    context: Context,
-    onDismiss: () -> Unit,
-    onSave: (model: String, apiKey: String, baseUrl: String) -> Unit
-) {
-    var model by remember { mutableStateOf(LlmClientFactory.getVisionModel(context)) }
-    var apiKey by remember { mutableStateOf(LlmClientFactory.getVisionApiKey(context)) }
-    var baseUrl by remember { mutableStateOf(LlmClientFactory.getVisionBaseUrl(context)) }
-    var modelMenu by remember { mutableStateOf(false) }
-
-    val models = listOf("qwen-vl-max", "qwen-vl-plus", "gpt-4o")
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("配置云端视觉模型") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box {
-                    LunaOutlinedButton(onClick = { modelMenu = true }) {
-                        Text("模型：$model")
-                    }
-                    DropdownMenu(
-                        expanded = modelMenu,
-                        onDismissRequest = { modelMenu = false }
-                    ) {
-                        models.forEach { m ->
-                            DropdownMenuItem(
-                                text = { Text(m) },
-                                onClick = {
-                                    model = m
-                                    // 切换模型时 baseUrl 自动回填对应 provider 的默认地址
-                                    baseUrl = when (m) {
-                                        "gpt-4o" -> "https://api.openai.com/v1"
-                                        else -> "https://dashscope.aliyuncs.com/compatible-mode/v1"
-                                    }
-                                    modelMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { v -> apiKey = v },
-                    label = { Text("视觉 API Key（留空则回退本地视觉）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "qwen-vl-max / qwen-vl-plus 用通义千问（DashScope）的 Key；" +
-                        "gpt-4o 用 OpenAI 的 Key。留空则发图时只走本地视觉模型。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { v -> baseUrl = v },
-                    label = { Text("视觉 Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            LunaTextButton(onClick = { onSave(model.trim(), apiKey.trim(), baseUrl.trim()) }) {
                 Text("保存")
             }
         },

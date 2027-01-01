@@ -10,8 +10,6 @@ import com.nexus.agent.agent.MistakeBook
 import com.nexus.agent.agent.ScreenCapture
 import com.nexus.agent.agent.tools.ToolRegistry
 import com.nexus.agent.data.db.MistakeLog
-import com.nexus.agent.game.LocalScreenRecognizer
-import com.nexus.agent.game.VisionHub
 import com.nexus.agent.input.ShizukuManager
 import com.nexus.agent.overlay.CopilotIslandOverlay
 import com.nexus.agent.safety.SafetyPolicy
@@ -53,9 +51,6 @@ object CopilotEngine {
 
     private const val TAG = "CopilotEngine"
 
-    /** 采样间隔（毫秒）：约 0.8 fps，足够捕捉突变又不太耗电 */
-    private const val SAMPLE_INTERVAL_MS = 1200L
-
     /**
      * 截图降采样最大边长。
      *
@@ -69,64 +64,11 @@ object CopilotEngine {
      */
     private const val CAPTURE_MAX_DIM = 640
 
-    /** 灰度缩略图边长 */
-    private const val THUMB_SIZE = 32
-
-    /** 画面突变阈值（0~255 灰度平均绝对差） */
-    private const val MAD_THRESHOLD = 15
-
-    /**
-     * 「跟上次开口时相比没变」的阈值（0.9.4）。
-     *
-     * [MAD_THRESHOLD] 比的是**相邻两帧**，挡得住画面完全静止，挡不住持续微动：
-     * 桌面有时钟秒数、光标在闪、视频在播 —— 每帧都超 15，于是每 5 秒推理一次，
-     * 模型每次都得到同一个场景，每次都吐一句「这是一个手机桌面」。
-     *
-     * 这里再比一次「上次说话时的那一帧」：只要整体还停在同一个画面（哪怕一直在轻微闪动），
-     * 就当无事发生，直接静默。取 8 而不是 0：太严会漏掉真正的大招前摇。
-     */
-    private const val SAME_SCENE_MAD = 8
-
-    /** 触发后冷却时间 */
-    private const val COOLDOWN_MS = 5000L
-
-    /** 弹幕最大字数（提示词要求 20 字，这里留点余量做兜底截断） */
-    private const val MAX_BUBBLE_CHARS = 30
-
     /** 单轮请求总超时：超过就强制释放 isBusy 并红字报错，避免"永远在忙" */
     private const val REQUEST_TIMEOUT_MS = 90_000L
 
-    /** 本地模型首次装载时的额外容忍（1.3GB 装载可能几十秒，不能算进请求超时） */
-    private const val LOCAL_LOAD_TIMEOUT_MS = 180_000L
-
     /** 执行步骤推送到灵动岛的最小间隔：岛上一句要逐字播完，太密就只剩闪烁 */
     private const val STEP_PUSH_MS = 1200L
-
-    /**
-     * 赛博陪玩提示词（用户指定口径：毒舌网友、不带 AI 废话）。
-     *
-     * 名字读用户设置（0.7.11 起可自定义），未设置时回落默认。
-     *
-     * 0.9.4 重写：以前只说「用不超过20个字发弹幕」，模型于是把「发弹幕」理解成
-     * 「描述画面」，而画面一直在变（时钟、光标、敌人晃），它就一直在描述。
-     * 现在把「什么时候该闭嘴」也写成硬规则，并且给出明确的沉默指令 ——
-     * 光说「不要说什么」模型会挑一件别的事说，必须给它一个可执行的出口 `<SILENT>`。
-     */
-    private fun emotionPrompt(context: Context): String {
-        val name = CopilotConfig.assistantName(context)
-        return """
-            你是 $name，玩家的弹幕搭子，不是屏幕解说员。
-            你看到的是玩家手机屏幕的一帧画面。
-        """.trimIndent() + "\n" + """
-            规则：
-            1. 严禁客观描述。禁止出现「我看到」「当前应用是」「屏幕上有一个」「这是一个桌面」「画面中」这类句子，一次都不行。
-            2. 只有出现明确的战斗、击杀、死亡、受击、失误、翻车、搞笑、极限操作、通关失败这类瞬间，才用一句不超过 20 字的话吐槽或叫好。
-            3. 如果这一帧里没有任何值得说的事（静止的桌面、在设置里翻页、聊天、刷列表、看网页、画面和刚才差不多），必须只输出 <SILENT>，不要解释。
-            4. 宁可十次里有九次 <SILENT>，也不要为了说话而说话。
-            5. 语气像网友，可以毒舌、可以喊 666，不解释、不加前缀、不加表情包说明。
-            输出只有两种可能：一句 20 字以内的弹幕，或者 <SILENT>。
-        """.trimIndent()
-    }
 
     /** 隐私熔断关键词（包名或应用名命中即停） */
     private val PRIVATE_KEYWORDS = listOf(
@@ -135,34 +77,7 @@ object CopilotEngine {
         "wallet", "pay", "bank", "password", "keychain"
     )
 
-    @Volatile
-    var isRunning: Boolean = false
-        private set
-
-    /** 最近一次跳过的原因（供 UI 提示，如「本地模型未就绪」） */
-    @Volatile
-    var lastSkipReason: String? = null
-        private set
-
-    private var scope: CoroutineScope? = null
-    private var job: Job? = null
     private var appContext: Context? = null
-    private var lastFrame: IntArray? = null
-    private var lastTriggerAt = 0L
-
-    // ---- 防复读（0.9.4 批次四）----
-
-    /** 最近 5 句 + 三层拦截（沉默指令 / 套话 / 撞车） */
-    private val danmaku = DanmakuGuard()
-
-    /** 上一次真正开口时的画面（32×32 灰度）。用来判断「这是不是同一个场景」 */
-    private var lastSpokenFrame: IntArray? = null
-
-    /** 上一次开口时的前台包名 */
-    private var lastSpokenPkg: String? = null
-
-    /** 上一轮看到的前台包名，换应用时清空弹幕历史 */
-    private var trackedPkg: String? = null
 
     // ---- 大脑（对话 / 干活）状态 ----
 
@@ -180,52 +95,6 @@ object CopilotEngine {
     /** 灵动岛回调是否已接线（幂等保护） */
     @Volatile
     private var islandBound = false
-
-    /**
-     * 开始感知循环（幂等）。
-     */
-    fun start(context: Context) {
-        if (isRunning) return
-        val ctx = context.applicationContext
-        appContext = ctx
-        if (!CopilotConfig.isCompanionEnabled(ctx)) {
-            Log.d(TAG, "情绪陪玩开关未开，不启动")
-            return
-        }
-        isRunning = true
-        lastFrame = null
-        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = s
-        job = s.launch {
-            Log.i(TAG, "情绪陪玩引擎启动（MAD ≥ $MAD_THRESHOLD 才推理）")
-            try {
-                loop(ctx)
-            } catch (e: Throwable) {
-                Log.e(TAG, "感知循环异常退出", e)
-            } finally {
-                isRunning = false
-                Log.i(TAG, "情绪陪玩引擎停止")
-            }
-        }
-    }
-
-    /**
-     * 停止感知循环。
-     */
-    fun stop() {
-        if (!isRunning && job == null) return
-        isRunning = false
-        job?.cancel()
-        job = null
-        scope = null
-        lastFrame = null
-        // 下次打开是新的观赛，上一局的吐槽历史不该继续压着
-        lastSpokenFrame = null
-        lastSpokenPkg = null
-        trackedPkg = null
-        danmaku.reset()
-        Log.i(TAG, "已请求停止情绪陪玩引擎")
-    }
 
     // ---------------------------------------------------------------- 大脑：对话
 
@@ -325,6 +194,7 @@ object CopilotEngine {
             val startedAt = SystemClock.elapsedRealtime()
             fun elapsedMs(): Long = SystemClock.elapsedRealtime() - startedAt
             var bitmap: Bitmap? = null
+            var skipReason: String? = null
             try {
                 val pkg = NexusAccessibilityService.currentForegroundPackage()
                 val label = appLabel(ctx, pkg)
@@ -348,12 +218,12 @@ object CopilotEngine {
                         null
                     }
                     if (bitmap == null) {
-                        lastSkipReason = ScreenCapture.lastFailureReason
-                            ?: "没抓到屏幕（无障碍 / Shizuku 未就绪）"
-                        Log.w(TAG, "对话截图失败：$lastSkipReason")
-                        Log.w("PersonaVision", "截图失败，原因：$lastSkipReason")
+                        skipReason = ScreenCapture.lastFailureReason
+                            ?: "没抓到屏幕（无障碍未就绪）"
+                        Log.w(TAG, "对话截图失败：$skipReason")
+                        Log.w("PersonaVision", "截图失败，原因：$skipReason")
                     } else {
-                        lastSkipReason = null
+                        skipReason = null
                     }
                     return bitmap
                 }
@@ -506,35 +376,14 @@ object CopilotEngine {
                         assistantName
                     )
                 }
-                val localPromptBase = CopilotVision.buildLocalPrompt(
-                    AutomationPolicy.briefTools(context),
-                    text,
-                    label,
-                    assistantName
-                )
-                // 本地 2B 模型不吃 messages 数组，把历史压成文本塞进 prompt
-                val localPrompt = if (chatty) {
-                    val memo = PersonaEngine.historyText()
-                    if (memo.isBlank()) localPromptBase
-                    else "前几轮聊过：\n$memo\n\n$localPromptBase"
-                } else {
-                    localPromptBase
-                }
-                val localTextPrompt = CopilotVision.buildLocalTextPrompt(
-                    AutomationPolicy.briefTools(context),
-                    text,
-                    label
-                )
+                // 1.0.4：本地识图/本地小模型已隔离，老路径不再拼本地提示词
+                val localPrompt = ""
+                val localTextPrompt = ""
 
                 CopilotIslandOverlay.showStatus("思考中", CopilotIslandOverlay.StatusKind.THINKING)
 
                 // 总超时兜底：模型慢 / 云端挂住时，isBusy 绝不能被永久占住（否则后面每条消息都只回"我还在忙"）。
-                // 本地 1.3GB 模型正在装载时单独放宽，装载不算「网络慢」。
-                val budgetMs = if (LocalScreenRecognizer.state == LocalScreenRecognizer.State.LOADING) {
-                    LOCAL_LOAD_TIMEOUT_MS
-                } else {
-                    REQUEST_TIMEOUT_MS
-                }
+                val budgetMs = REQUEST_TIMEOUT_MS
                 val history = if (chatty) PersonaEngine.historyMessages() else emptyList()
                 // 老路径（单模型）本来就要看图：走到这里才截，人格模式早就 return 了
                 val legacyShot = ensureShot()
@@ -548,7 +397,7 @@ object CopilotEngine {
                         localTextPrompt = localTextPrompt,
                         preferCloud = preferCloud || chatty,
                         history = history,
-                        noShotHint = if (legacyShot == null) lastSkipReason else null,
+                        noShotHint = if (legacyShot == null) skipReason else null,
                         onStage = { stage ->
                             CopilotIslandOverlay.showStatus(stage, CopilotIslandOverlay.StatusKind.THINKING)
                         }
@@ -589,33 +438,6 @@ object CopilotEngine {
                 }
 
                 var intent = CopilotIntentParser.parse(answer.raw, text, ToolRegistry.names())
-
-                // 本地小模型常常把「帮我打开抖音」答成闲聊：有明确动作意图就升云端再问一次
-                if (intent is CopilotIntent.Chat &&
-                    answer.source == "local" &&
-                    looksLikeActionRequest(text)
-                ) {
-                    Log.i(TAG, "本地输出不像动作，升云端重试")
-                    MistakeBook.record(MistakeLog.KIND_PARSE, "local_intent", "本地把动作请求答成了闲聊")
-                    val cloud = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-                        CopilotVision.ask(
-                            context = ctx,
-                            systemPrompt = systemPrompt,
-                            userText = text,
-                            bitmap = bitmap,
-                            localPrompt = localPrompt,
-                            localTextPrompt = localTextPrompt,
-                            preferCloud = true,
-                            onStage = { stage ->
-                                CopilotIslandOverlay.showStatus(stage, CopilotIslandOverlay.StatusKind.THINKING)
-                            }
-                        )
-                    }
-                    if (cloud != null && cloud.source == "cloud") {
-                        answer = cloud
-                        intent = CopilotIntentParser.parse(cloud.raw, text, ToolRegistry.names())
-                    }
-                }
 
                 // 0.9.0 批次三：老路径（单模型出 JSON）也要拦。
                 // 这条路径由本地 2B 直接吐 intent，模型看不到「工具已关闭」这件事，
@@ -1117,22 +939,13 @@ object CopilotEngine {
      * 用户根本不知道该修哪个。现在两侧原因分开说。
      */
     private fun failureHint(answer: CopilotVision.Answer, hasShot: Boolean): String {
-        val localPart = when (LocalScreenRecognizer.state) {
-            LocalScreenRecognizer.State.NOT_DOWNLOADED -> "本地模型没下载（设置 → 下载模型）"
-            LocalScreenRecognizer.State.LOADING -> "本地模型还在加载"
-            LocalScreenRecognizer.State.FAILED ->
-                "本地模型加载失败：${(LocalScreenRecognizer.lastError ?: "未知原因").take(36)}"
-            LocalScreenRecognizer.State.READY ->
-                if (hasShot) "本地模型没答上来" else "本地模型没答上来（这轮没有截图）"
-        }
-        val cloudPart = when (answer.error) {
+        return when (answer.error) {
             CopilotVision.CloudError.NoKey -> "云端 Key 没配（设置 → 配置 LLM）"
             CopilotVision.CloudError.AuthError -> "云端 401 授权失败，检查 API Key"
             CopilotVision.CloudError.NetworkError -> "云端连不上（网络或代理）"
             CopilotVision.CloudError.EmptyReply -> "云端返回空内容"
-            null -> null
+            null -> "模型没答上来"
         }
-        return if (cloudPart.isNullOrBlank()) localPart else "$localPart；$cloudPart"
     }
 
     /**
@@ -1178,186 +991,6 @@ object CopilotEngine {
     }
 
     // ---------------------------------------------------------------- 内部实现
-
-    private suspend fun loop(ctx: Context) {
-        while (scope?.isActive == true && isRunning) {
-            delay(SAMPLE_INTERVAL_MS)
-
-            if (!CopilotConfig.isCompanionEnabled(ctx)) {
-                Log.i(TAG, "开关被关闭，退出循环")
-                return
-            }
-
-            // ---- 隐私熔断：命中敏感应用连截图都不做 ----
-            val pkg = NexusAccessibilityService.currentForegroundPackage()
-            if (isPrivateApp(ctx, pkg)) {
-                lastFrame = null
-                lastSkipReason = "检测到敏感应用，已暂停读屏"
-                continue
-            }
-            if (pkg != null && pkg == ctx.packageName) {
-                // 自己的界面没必要吐槽
-                lastFrame = null
-                continue
-            }
-
-            val bitmap = try {
-                ScreenCapture.captureBitmap(CAPTURE_MAX_DIM)
-            } catch (e: Throwable) {
-                Log.w(TAG, "截图失败：${e.message}")
-                null
-            } ?: continue
-
-            val gray = toGrayThumb(bitmap)
-
-            // 换应用 = 换场景：上一款游戏里的吐槽不该压住这款游戏的第一次开口
-            if (pkg != null && pkg != trackedPkg) {
-                if (trackedPkg != null) {
-                    danmaku.reset()
-                    lastSpokenFrame = null
-                    Log.d(TAG, "前台应用变化 → 清空弹幕历史")
-                }
-                trackedPkg = pkg
-            }
-
-            val prev = lastFrame
-            lastFrame = gray
-            if (prev == null) {
-                bitmap.recycle()
-                continue
-            }
-
-            val mad = mad(prev, gray)
-            if (mad < MAD_THRESHOLD) {
-                bitmap.recycle()
-                continue
-            }
-
-            // 和「上次开口那一帧」比：整场景没变就别再解说一遍
-            val spoken = lastSpokenFrame
-            if (spoken != null && pkg == lastSpokenPkg && mad(spoken, gray) < SAME_SCENE_MAD) {
-                bitmap.recycle()
-                lastSkipReason = "画面和上次开口时几乎没变，静默"
-                Log.d(TAG, "画面与上次开口时几乎一致（mad=${"%.1f".format(mad(spoken, gray))}），静默")
-                continue
-            }
-
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastTriggerAt < COOLDOWN_MS) {
-                bitmap.recycle()
-                Log.d(TAG, "突变 mad=${"%.1f".format(mad)} 但仍在冷却，跳过")
-                continue
-            }
-            lastTriggerAt = now
-            Log.i(TAG, "画面突变 mad=${"%.1f".format(mad)} → 触发本地推理")
-
-            // 推理用原始 720p 彩色帧（32×32 灰度只用于差分判定）
-            val bubble = try {
-                generateBubble(ctx, bitmap)
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
-            }
-            if (bubble.isNullOrBlank()) continue
-
-            // 第三层：代码去重。模型说没说人话，这里说了算
-            val reject = danmaku.rejectReason(bubble)
-            if (reject != null) {
-                lastSkipReason = "弹幕被拦截：$reject"
-                Log.i(TAG, "弹幕拦截（$reject）：${bubble.take(40)}")
-                continue
-            }
-
-            danmaku.record(bubble)
-            lastSpokenFrame = gray
-            lastSpokenPkg = pkg
-            CopilotConfig.setLastBubble(ctx, bubble)
-            withContext(Dispatchers.Main) {
-                if (!CopilotIslandOverlay.isShowing()) {
-                    CopilotIslandOverlay.show(ctx)
-                }
-                CopilotIslandOverlay.speak(bubble)
-            }
-        }
-    }
-
-    /**
-     * 调本地 Qwen2-VL 生成一句弹幕。
-     *
-     * 模型没下载 / 未就绪时返回 null（不降级云端：吐槽这类高频调用走云端既慢又费钱）。
-     *
-     * 0.8.13-alpha11：**改走 :vision 子进程**。
-     *
-     * 以前这里直接 `LocalScreenRecognizer.infer(frame, ...)`，而 main 进程从
-     * alpha2 起就被禁止装载模型（`ensureLoaded` 里按 /proc/self/cmdline 挡）。
-     * 结果每次画面突变都是：触发 → 被闸挡住 → 返回 null → 「跳过本次吐槽」，
-     * 用户看到的就是「情绪陪玩从来不说话」。
-     *
-     * @param frame 触发突变的那一帧原图（720p 彩色），不是 32×32 灰度缩略图
-     */
-    private suspend fun generateBubble(context: Context, frame: Bitmap): String? {
-        // 0.8.18：统一走 VisionHub（尺寸归一化 640 / 8 对齐 + 空输出保底重试）。
-        // 0.9.4：**不许保底重试**。保底那句是「这张手机截图里显示的是什么？」，
-        // 模型被要求无事发生时输出 <SILENT>，沉默就是空输出；一重试就等于逼它解说屏幕，
-        // 空 → 重试 → 「这是一个桌面」，复读废话正是这么来的。
-        val look = try {
-            VisionHub.look(context, frame, emotionPrompt(context), fallbackPrompt = null)
-        } catch (e: Throwable) {
-            Log.w(TAG, "情绪陪玩：投递视觉子进程失败 ${e.javaClass.simpleName}: ${e.message}")
-            lastSkipReason = "视觉子进程不可用"
-            return null
-        }
-        val raw = look.text
-        if (raw.isNullOrBlank()) {
-            // 空输出在陪玩链路里是「她选择不说话」，不是故障，别报错
-            lastSkipReason = "本轮没有值得说的画面（模型沉默）"
-            Log.d(TAG, "情绪陪玩：模型沉默（${look.size}）${look.reason?.let { " / $it" } ?: ""}")
-            return null
-        }
-        if (DanmakuGuard.isSilent(raw)) {
-            lastSkipReason = "本轮没有值得说的画面（模型沉默）"
-            Log.d(TAG, "情绪陪玩：模型输出 <SILENT>，本轮不说话（${look.size}）")
-            return null
-        }
-        lastSkipReason = null
-        Log.i(TAG, "情绪陪玩：视觉描述 ${raw.length} 字（${look.size}${if (look.retried) "/重试" else ""}）")
-        return cleanBubble(raw)
-    }
-
-    /** 清洗模型输出：去引号/换行/前缀，截断到合理长度 */
-    private fun cleanBubble(raw: String): String {
-        var s = raw.trim()
-        // 去掉常见的模型自述前缀
-        listOf("弹幕：", "弹幕:", "输出：", "输出:", "回答：", "回答:").forEach { s = s.removePrefix(it) }
-        s = s.replace("\r", "").replace("\n", " ").trim()
-        s = s.trim('"', '\'', '“', '”', '「', '」', '《', '》', ' ')
-        if (s.length > MAX_BUBBLE_CHARS) s = s.take(MAX_BUBBLE_CHARS)
-        return s
-    }
-
-    /** 降采样到 32×32 灰度（亮度加权，与肉眼观感更接近） */
-    private fun toGrayThumb(src: Bitmap): IntArray {
-        val small = Bitmap.createScaledBitmap(src, THUMB_SIZE, THUMB_SIZE, true)
-        val pixels = IntArray(THUMB_SIZE * THUMB_SIZE)
-        small.getPixels(pixels, 0, THUMB_SIZE, 0, 0, THUMB_SIZE, THUMB_SIZE)
-        if (small !== src && !small.isRecycled) small.recycle()
-        val out = IntArray(pixels.size)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            out[i] = (r * 299 + g * 587 + b * 114) / 1000
-        }
-        return out
-    }
-
-    /** 平均绝对差（MAD） */
-    private fun mad(a: IntArray, b: IntArray): Double {
-        if (a.size != b.size) return 255.0
-        var sum = 0L
-        for (i in a.indices) sum += abs(a[i] - b[i])
-        return sum.toDouble() / a.size
-    }
 
     /** 前台应用是否为银行 / 支付 / 密码类（命中即暂停读屏） */
     private fun isPrivateApp(ctx: Context, pkg: String?): Boolean {

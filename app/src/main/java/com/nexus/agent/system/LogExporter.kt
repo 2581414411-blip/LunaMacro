@@ -8,7 +8,6 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import com.nexus.agent.game.LocalScreenRecognizer
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -39,10 +38,9 @@ object LogExporter {
         "ShizukuHealth", "AgentRunner", "Executor", "WakeWordRaw",
         "VoiceRecorder", "AsrClient", "NexusTool", "NexusVision",
         "UserServiceImpl", "ShizukuInputInjector", "SafetyPolicy", "TtsSpeaker",
-        // 0.8.6 补：视觉与灵动岛链路（之前完全没进白名单，出了事导出是空的）
-        "VisionWorker", "VisionStage", "VisionSelfCheck", "LocalScreenRecognizer",
-        "LocalRecognizerNative", "MNNJNI", "MNN", "CopilotEngine", "CopilotIsland", "ScreenCapture",
-        "ShizukuManager", "ModelManager", "PersonaEngine", "MainActivity", "NexusAgent"
+        // 1.0.4：本地视觉链路（VisionWorker / LocalScreenRecognizer / MNN）已隔离，相关 tag 移除
+        "CopilotEngine", "GameCompanion", "VisionRouter", "VisionDebug", "CopilotVision", "CopilotIsland", "ScreenCapture",
+        "ShizukuManager", "PersonaEngine", "MainActivity", "NexusAgent"
     )
 
     /**
@@ -94,38 +92,6 @@ object LogExporter {
     }
 
     /**
-     * 导出「视觉模型初始化报告」。
-     *
-     * 与 [export] 的区别：不读 logcat（那里面只有一行 Log.e，看不出缺什么），
-     * 而是拿 [LocalScreenRecognizer] 落盘的那份现场报告：模型目录、6 个必需文件的
-     * 存在与大小、5 个 so 是否**在 APK 内**（不是 nativeLibraryDir —— 本工程
-     * `extractNativeLibs=false`，那个目录本来就查不到）、逐库真实加载结果、ABI、机型、完整堆栈。
-     *
-     * 文件不存在时**现场跑一次探测**再导，保证这个按钮永远有产出，
-     * 不用先「故意让它失败一次」。
-     *
-     * @return 是否成功调起分享
-     */
-    fun exportVisionInit(context: Context): Boolean {
-        val file = LocalScreenRecognizer.probe(context)
-            ?: LocalScreenRecognizer.errorFile(context).takeIf { it.exists() }
-            ?: return false
-        return try {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "导出模型初始化日志"))
-            true
-        } catch (e: Throwable) {
-            Log.e(TAG, "vision init report share failed", e)
-            false
-        }
-    }
-
-    /**
      * 一行日志该不该留。
      *
      * 三道闸取并集：自家 tag / 崩溃 tag / 崩溃关键字。
@@ -151,16 +117,6 @@ object LogExporter {
         ZipOutputStream(FileOutputStream(zipFile)).use { zip ->
             writeEntry(zip, "nexus.log", content)
 
-            // 0.8.10：把 native 崩溃现场一起打包。
-            // 之前只导 logcat，而「进程被信号打死」这类崩溃 logcat 里往往一句都没有，
-            // 真正的堆栈在 crash/native_crash.txt 里 —— 用户导出半天却发现包里没这个文件。
-            runCatching { LocalScreenRecognizer.nativeCrashLog(context) }
-                .getOrNull()?.takeIf { it.isNotBlank() }
-                ?.let { writeEntry(zip, "native_crash.txt", sanitizeBlock(it)) }
-
-            runCatching { LocalScreenRecognizer.errorFile(context) }
-                .getOrNull()?.takeIf { it.exists() }
-                ?.let { writeEntry(zip, "vision_init_error.txt", sanitizeBlock(it.readText(Charsets.UTF_8))) }
         }
         Log.i(TAG, "日志已打包：${zipFile.absolutePath}（${sanitized.size} 行）")
         return zipFile

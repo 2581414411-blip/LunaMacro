@@ -49,5 +49,9 @@ app/src/main/assets/nexus_kws.onnx
 app/_hold_models/
 app/_hold_sensevoice/
 
+# 1.0.4 起隔离出来的本地识图模型（体积大，不进 git；源码在 isolated/src 照常入库）
+isolated/assets/models/
+isolated/assets/sensevoice/
+
 # Kotlin 编译期生成的会话目录（Gradle 8 / Kotlin 2.x 的副产物）
 .kotlin/
