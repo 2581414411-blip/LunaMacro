@@ -89,6 +89,9 @@ object CopilotConfig {
      */
     private const val KEY_ENABLE_AUTOMATION = "enable_automation_tools"
 
+    /** 1.0.3：已把存量安装的自动化工具强制关过一次 */
+    private const val KEY_AUTOMATION_OFF_MIGRATED = "automation_off_migrated_103"
+
     /** 主动问候开关（0.9.2 批次二）。默认开：用户要的就是「她会主动找我」 */
     private const val KEY_HEARTBEAT_ENABLED = "heartbeat_enabled"
 
@@ -206,17 +209,36 @@ object CopilotConfig {
     }
 
     /**
-     * 自动化工具总开关（0.9.0）。默认开。
+     * 自动化工具总开关（0.9.0）。
      *
-     * 关掉之后：不注入工具 Schema、拦截所有 action/task，AI 只能用文字教用户操作。
-     * 真正的判定与拦截在 [com.nexus.agent.system.AutomationPolicy]，
-     * 这里只负责存取 —— 免得每个调用点都去猜键名。
+     * 1.0.3 起默认 **false**：这个版本停掉全部注入（点击/滑动/输入/开应用），
+     * 只保留无障碍的「看」和说话。关掉后：不注入工具 Schema、拦截所有
+     * action/task，AI 只能用文字教用户操作。真正的判定与拦截在
+     * [com.nexus.agent.system.AutomationPolicy]，这里只负责存取。
+     *
+     * 老用户存量是 true 的，由 [migrateAutomationOffIfNeeded] 在冷启动时关一次。
      */
     fun isAutomationEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ENABLE_AUTOMATION, true)
+        prefs(context).getBoolean(KEY_ENABLE_AUTOMATION, false)
 
     fun setAutomationEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLE_AUTOMATION, enabled).apply()
+    }
+
+    /**
+     * 1.0.3 一次性迁移：把老用户的「允许它操作手机」强制关掉。
+     *
+     * 只跑一次（标记位），之后哪怕有人手动把键改回 true 也不会被反复覆盖 ——
+     * 这是「停注入」这个版本决定的，不是每次启动都强制的。
+     */
+    fun migrateAutomationOffIfNeeded(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_AUTOMATION_OFF_MIGRATED, false)) return
+        p.edit()
+            .putBoolean(KEY_ENABLE_AUTOMATION, false)
+            .putBoolean(KEY_AUTOMATION_OFF_MIGRATED, true)
+            .apply()
+        Log.i("CopilotConfig", "1.0.3 迁移：自动化工具强制关闭（停注入）")
     }
 
     // ------------------------------------------------------------ 生命脉搏（0.9.2 批次二）

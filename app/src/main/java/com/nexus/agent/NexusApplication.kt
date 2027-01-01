@@ -126,6 +126,14 @@ class NexusApplication : Application(), Configuration.Provider {
             }
         }.onFailure { Log.w(TAG, "直播助手连接失败", it) }
 
+        // 1.0.3：游戏陪玩（眼 + 嘴）。默认关，开关在设置页「游戏陪玩」。
+        // 开关开着时冷启动自动接上，不用每次手动去点。
+        runCatching {
+            if (com.nexus.agent.copilot.live.CompanionConfig.isEnabled(applicationContext)) {
+                com.nexus.agent.copilot.live.GameCompanion.start(applicationContext)
+            }
+        }.onFailure { Log.w(TAG, "游戏陪玩启动失败", it) }
+
         // 错题本：读回历史教训（注入 Executor 提示词用）
         runCatching { MistakeBook.init(applicationContext) }
             .onFailure { Log.w(TAG, "错题本初始化失败", it) }
@@ -191,13 +199,20 @@ class NexusApplication : Application(), Configuration.Provider {
             Log.i(TAG, "对话板块已隔离：心跳与心智引擎不再排程")
         }
 
+        // 1.0.3 停注入：老用户「允许它操作手机」强制关一次（只跑一次，见 CopilotConfig）
+        runCatching {
+            com.nexus.agent.copilot.CopilotConfig.migrateAutomationOffIfNeeded(applicationContext)
+        }.onFailure { Log.w(TAG, "停注入迁移失败", it) }
+
         // 初始化 Shizuku：注册 Binder 生命周期监听
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
 
         // 启动时若 binder 未连接，延迟 3 秒后尝试自动唤醒
         // （延迟等待系统完成启动、Wi-Fi 可用），失败则延迟 10 秒重试一次
-        if (!Shizuku.pingBinder()) {
+        // 1.0.3：停注入版本不再主动唤醒 Shizuku（没注入可做，不必后台折腾）；
+        // 将来若恢复自动化开关，这一段会跟着恢复。
+        if (com.nexus.agent.system.AutomationPolicy.isEnabled(this) && !Shizuku.pingBinder()) {
             appScope.launch {
                 delay(3000)
                 val firstOk = ShizukuManager.tryWakeUpShizuku(this@NexusApplication)

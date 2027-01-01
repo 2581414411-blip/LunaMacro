@@ -48,7 +48,11 @@ object LlmClientFactory {
     /** SharedPreferences 里保存视觉 provider 的 key */
     private const val KEY_VISION_PROVIDER = "vision_provider"
 
-    private const val DEFAULT_MODEL = "deepseek-chat"
+    /**
+     * DeepSeek 默认模型（2027-01）：deepseek-chat 已停止维护，deepseek-flash =
+     * DeepSeek-V4.1-Flash，原生多模态（能直接看图），纯文本同样是它，便宜且快。
+     */
+    private const val DEFAULT_MODEL = "deepseek-flash"
 
     /** 各 provider 默认 baseUrl（OpenAI 兼容地址） */
     private val DEFAULT_BASE_URLS = mapOf(
@@ -65,7 +69,7 @@ object LlmClientFactory {
     /** 各 provider 默认模型 */
     private val DEFAULT_MODELS = mapOf(
         "openai" to "gpt-4o",
-        "deepseek" to "deepseek-chat",
+        "deepseek" to "deepseek-flash",
         "qwen" to "qwen-plus",
         "qwen-vl" to "qwen-vl-max",
         // 本机 Ollama 上实际 `ollama list` 里有的名字，模型名必须完全一致
@@ -245,6 +249,8 @@ object LlmClientFactory {
         val p = provider.lowercase().trim()
         val m = model.orEmpty().lowercase().trim()
         if (p == "qwen-vl") return true
+        // DeepSeek V4.1 Flash 起主模型原生多模态（API 名 deepseek-flash）；旧 deepseek-chat 仍是纯文本
+        if (m.contains("deepseek-flash") || m.contains("deepseek-v4")) return true
         val hints = listOf(
             "vl", "vision", "gpt-4o", "gpt-4.1", "gpt-5", "o3", "o4",
             "gemini", "claude-3", "claude-4", "glm-4v", "internvl", "llava",
@@ -293,7 +299,10 @@ object LlmClientFactory {
     private fun sanitizeModel(p: String, saved: String?): String? {
         if (saved.isNullOrBlank()) return null
         val isOtherProviderDefault = DEFAULT_MODELS.any { (k, v) -> k != p && v == saved }
-        return if (isOtherProviderDefault) null else saved
+        if (isOtherProviderDefault) return null
+        // deepseek-chat 官方已停止维护（兼容名），存量配置一律回落到默认 deepseek-flash
+        if (p == "deepseek" && saved == "deepseek-chat") return null
+        return saved
     }
 
     /**

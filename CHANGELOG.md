@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.3] - 2027-01-01 · 停注入，只做游戏陪玩（眼 + 嘴）
+
+这一版把「动手」关了，把「看」和「说」做起来。
+
+### 停用
+
+- 自动化注入默认关闭：`CopilotConfig.isAutomationEnabled` 默认 false，冷启动对存量安装强制关一次（只一次）。
+- 首次引导去掉「安装 Stellar / 激活服务 / 授权」三步，只剩无障碍、悬浮窗、麦克风。
+- 首页去掉 Shizuku 状态胶囊与 Stellar / Shizuku 状态卡片；设置页不再提供「允许它操作手机」开关。
+- 不再主动唤醒 Shizuku；MPL 动作类请求被 AutomationPolicy 拦下（读屏等只读保留）。
+
+### 新增：游戏陪玩
+
+- 设置页新增「游戏陪玩（眼 + 嘴）」：总开关 + 话痨程度（安静/正常/话多）+ 气泡/外放两路开关 + 最近说过。
+- 手机自闭环：无障碍截屏 → 画面变化检测 → 云端 deepseek-flash（V4.1 Flash 原生多模态）→ 气泡 + 系统 TTS。
+- 敏感界面不截不发：自己界面、系统界面、支付宝/微信/系统设置整包跳过，有密码框也跳过。
+- DeepSeek 默认模型改为 deepseek-flash（`deepseek-chat` 已停止维护）；`supportsVision` 认得 deepseek-flash。
+- `LlmClient.chat` 支持 temperature / max_tokens 参数（默认值不变）。
+
 ## [1.0.1] - 2026-12-12 · 更新通道可切自有服务器 + APK 签名校验
 
 1.0 之后第一个功能版本。为服务器上线铺路，**当前行为与 1.0.0 完全一致**——

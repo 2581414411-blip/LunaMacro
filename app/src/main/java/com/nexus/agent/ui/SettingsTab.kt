@@ -276,23 +276,15 @@ internal fun SettingsTab(
         Spacer(modifier = Modifier.height(12.dp))
 
         // 0.9.0 批次三：自动化工具总开关。
-        // 这是「纯数字生命」模式的唯一入口：关掉之后工具 Schema 不注入、动作全被拦截，
-        // 它只会用文字教用户自己点。默认开，老用户升级后行为不变。
-        var automationEnabled by remember { mutableStateOf(AutomationPolicy.isEnabled(context)) }
-        SettingSwitchRow(
-            title = "允许它操作手机",
-            desc = "关掉后只剩聊天：不注入工具、不执行任何点击，AI 只会用文字教你怎么点。" +
-                "只想把它当数字生命养的时候关掉它。",
-            checked = automationEnabled,
-            onCheckedChange = { on ->
-                automationEnabled = on
-                AutomationPolicy.setEnabled(context, on)
-                Toast.makeText(
-                    context,
-                    if (on) "已开启：它可以帮你点点按按了" else "已切换到纯对话模式（只能聊天）",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+        // 1.0.3 起停注入：点击/滑动/输入/开应用一律不再提供，开关恒定关（由
+        // CopilotConfig.isAutomationEnabled 默认 false + 冷启动迁移保证），
+        // 设置页只留一句说明 —— 想恢复时把开关补回来即可（闸还在）。
+        Text(
+            "本版本已停用「操作手机」：不点击、不滑动、不输入，AI 只能用文字教你怎么点。" +
+                "保留的能力只有无障碍看屏、说话和游戏陪玩。",
+            style = MaterialTheme.typography.bodySmall,
+            color = LunaOnSurfaceVariant,
+            lineHeight = 17.sp
         )
 
         // 定制 ROM 专属保活引导（0.9.0 批次三）
@@ -325,8 +317,7 @@ internal fun SettingsTab(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                "三步都做完还是唤不醒 Shizuku 的话，上面的「允许它操作手机」会被" +
-                                    "自动关掉 —— 它只陪聊，不再反复弹失败提示。",
+                                "三步都做完，无障碍才不会被系统掐掉 —— 游戏陪玩要一直用到它。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = LunaOnSurfaceVariant,
                                 lineHeight = 18.sp
@@ -805,6 +796,11 @@ internal fun SettingsTab(
 
         // MPL 桥（0.9.31）：只绑 127.0.0.1:18080，给同机的 MPL 用「手」
         MplSection(context)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // 游戏陪玩（1.0.3）：手机自闭环（无障碍截屏 → 云端多模态 → 气泡 + 外放）
+        CompanionSection(context)
 
         Spacer(modifier = Modifier.height(24.dp))
 

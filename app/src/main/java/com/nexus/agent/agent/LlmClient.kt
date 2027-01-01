@@ -59,15 +59,21 @@ class LlmClient(
      * 发起一次对话，返回助手回复文本。
      *
      * @param messages 对话消息列表
+     * @param temperature 采样温度（默认 0.1；游戏陪玩要活一点，传 0.7~0.9）
+     * @param maxTokens 输出上限（默认 2048；陪玩一句话传 200 就够）
      * @return 助手回复内容；失败抛出异常
      */
-    suspend fun chat(messages: List<Message>): String = withContext(Dispatchers.IO) {
+    suspend fun chat(
+        messages: List<Message>,
+        temperature: Double = 0.1,
+        maxTokens: Int = 2048
+    ): String = withContext(Dispatchers.IO) {
         var attempt = 0
         var lastError: Throwable? = null
 
         while (attempt < MAX_RETRIES) {
             try {
-                return@withContext doRequest(messages)
+                return@withContext doRequest(messages, temperature, maxTokens)
             } catch (e: ApiException) {
                 // 401/403 鉴权错误不重试，直接抛出
                 if (e.statusCode == 401 || e.statusCode == 403) throw e
@@ -90,9 +96,9 @@ class LlmClient(
     /**
      * 单次 HTTP 请求（不重试）。
      */
-    private fun doRequest(messages: List<Message>): String {
+    private fun doRequest(messages: List<Message>, temperature: Double, maxTokens: Int): String {
         val url = buildChatUrl()
-        val bodyJson = buildRequestBody(messages)
+        val bodyJson = buildRequestBody(messages, temperature, maxTokens)
 
         val request = Request.Builder()
             .url(url)
@@ -129,7 +135,7 @@ class LlmClient(
      * - String → 直接作为 content 字段
      * - List<ContentPart> → 多模态数组
      */
-    private fun buildRequestBody(messages: List<Message>): String {
+    private fun buildRequestBody(messages: List<Message>, temperature: Double, maxTokens: Int): String {
         val sb = StringBuilder()
         sb.append("{\"model\":").append(jsonQuote(modelName))
         sb.append(",\"messages\":[")
@@ -148,7 +154,9 @@ class LlmClient(
             sb.append("}")
         }
 
-        sb.append("],\"temperature\":0.1,\"max_tokens\":2048}")
+        sb.append("],\"temperature\":")
+            .append(String.format(java.util.Locale.US, "%.2f", temperature))
+            .append(",\"max_tokens\":").append(maxTokens).append("}")
         return sb.toString()
     }
 

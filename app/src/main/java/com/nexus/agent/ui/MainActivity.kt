@@ -1165,7 +1165,6 @@ private fun HomeTab(
         ) {
             PermissionPill("悬浮窗", overlayOk) { onOpenOverlaySettings() }
             PermissionPill("无障碍", accessibilityEnabled) { onOpenAccessibilitySettings() }
-            PermissionPill("Shizuku", shizukuOk) { onOpenOverlaySettings() }
             PermissionPill("省电", batteryOk) { onOpenBatteryOptimization() }
         }
 
@@ -1180,7 +1179,7 @@ private fun HomeTab(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                "问它屏幕里是什么、让它打开应用或执行任务，都是这一句",
+                "问它屏幕里是什么、这关怎么打，都是这一句",
                 style = MaterialTheme.typography.bodySmall,
                 color = LunaOnSurfaceVariant
             )
@@ -1192,7 +1191,7 @@ private fun HomeTab(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        "比如：我现在在什么软件里 / 帮我打开微信 / 这关怎么打",
+                        "比如：我现在在什么软件里 / 这关怎么打",
                         style = MaterialTheme.typography.bodySmall
                     )
                 },
@@ -1278,75 +1277,9 @@ private fun HomeTab(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Shizuku / Stellar 双检测状态卡片
-        StatusCard(
-            title = "Stellar",
-            ok = shizukuOk && runningProvider == "stellar",
-            detail = when {
-                shizukuOk && runningProvider == "stellar" -> "已连接（支持开机自启）"
-                stellarInstalled -> "未运行 · 点击重连"
-                else -> "未安装 · 点击安装"
-            },
-            onClick = if (!shizukuOk && stellarInstalled) {
-                {
-                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        // 用户亲手点的「点击重连」：允许拉 Stellar 界面（他本来就期待一个弹窗）
-                        ShizukuManager.tryWakeUpShizuku(context, allowUi = true)
-                    }
-                }
-            } else if (!stellarInstalled) {
-                { StabilityHelper.openStellarDownloadPage(context) }
-            } else null
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        StatusCard(
-            title = "Shizuku（原版）",
-            ok = shizukuOk && runningProvider == "shizuku",
-            detail = when {
-                shizukuOk && runningProvider == "shizuku" -> "已连接（重启后需手动激活）"
-                shizukuInstalled -> "未运行"
-                else -> "未安装"
-            }
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        // 1.0.3 停注入：Shizuku / Stellar 双检测状态卡片与异常提示一并收起。
+        // （服务还在时后台逻辑照旧，只是首页不再引导用户去装/去连。）
 
-        if (stellarCircuitOpen) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0x33FF5252))
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        "⚠️ Stellar 服务异常（多次唤醒失败），已停止自动重试。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LunaTextButton(onClick = { showStellarGuide = true }) { Text("去配置") }
-                }
-            }
-        }
-        if (stellarUnstable) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0x33FFC107))
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        "Stellar 在此设备上持续不稳定，建议改用原版 Shizuku + 手动激活（放弃开机自启换稳定性）。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row {
-                        LunaTextButton(onClick = { showShizukuGuide = true }) { Text("了解手动激活") }
-                        LunaTextButton(onClick = { StabilityHelper.openShizukuWebsite(context) }) { Text("切换到原版 Shizuku") }
-                    }
-                }
-            }
-        }
         Spacer(modifier = Modifier.height(12.dp))
 
         // 无障碍服务状态卡片（实时，未开启可点击跳转）

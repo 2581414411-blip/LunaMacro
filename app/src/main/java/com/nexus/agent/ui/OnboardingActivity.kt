@@ -59,10 +59,8 @@ import com.nexus.agent.ui.components.LunaOutlinedButton
  * 面向「零基础」测试者：逐项检测环境缺失，一键跳转引导，实时打勾。
  * 全程只需测试者跟着点「安装 / 开启 / 允许」，无需任何技术背景。
  *
- * 步骤：欢迎 → 安装 Stellar → 激活服务(配对) → 授权 → 无障碍 → 悬浮窗 → 录音 → 完成。
- *
- * 唯一无法自动化的一步是「无线配对输 6 位配对码」（Shizuku 机制的硬限制，
- * 除非 root），向导会给出傻瓜式引导。
+ * 1.0.3 起停用注入（只做游戏陪玩：眼 + 嘴），向导只剩无障碍、悬浮窗、录音三步；
+ * 原来的「安装 Stellar / 激活服务 / 授权」三步已从流程里去掉（相关函数留作史册）。
  */
 class OnboardingActivity : ComponentActivity() {
 
@@ -92,14 +90,12 @@ class OnboardingActivity : ComponentActivity() {
 
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
-    val pagerState = rememberPagerState(pageCount = { 8 })
+    // 1.0.3：欢迎 / 无障碍 / 悬浮窗 / 录音 / 完成（停注入后不再引导 Stellar）
+    val pagerState = rememberPagerState(pageCount = { 5 })
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
     // ===== 实时状态检测 =====
-    var stellarInstalled by remember { mutableStateOf(StellarInstaller.isInstalled(context)) }
-    var shizukuRunning by remember { mutableStateOf(Shizuku.pingBinder()) }
-    var shizukuGranted by remember { mutableStateOf(ShizukuManager.hasShizukuPermission()) }
     var accessibilityOk by remember { mutableStateOf(NexusAccessibilityService.isServiceRunning(context)) }
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var recordOk by remember {
@@ -111,9 +107,6 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
-            stellarInstalled = StellarInstaller.isInstalled(context)
-            shizukuRunning = Shizuku.pingBinder()
-            shizukuGranted = shizukuRunning && ShizukuManager.hasShizukuPermission()
             accessibilityOk = NexusAccessibilityService.isServiceRunning(context)
             overlayOk = Settings.canDrawOverlays(context)
             recordOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -129,13 +122,10 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     // 每页「是否已就绪」
     fun stepOk(page: Int): Boolean = when (page) {
         0 -> true                       // 欢迎
-        1 -> stellarInstalled           // Stellar 已装
-        2 -> shizukuRunning             // 服务已激活
-        3 -> shizukuGranted             // 已授权
-        4 -> accessibilityOk            // 无障碍
-        5 -> overlayOk                  // 悬浮窗
-        6 -> recordOk                   // 录音
-        7 -> true                       // 完成
+        1 -> accessibilityOk            // 无障碍
+        2 -> overlayOk                  // 悬浮窗
+        3 -> recordOk                   // 录音
+        4 -> true                       // 完成
         else -> true
     }
 
@@ -167,25 +157,10 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             ) { page ->
                 when (page) {
                     0 -> WelcomePage()
-                    1 -> StellarInstallPage(stellarInstalled) {
-                        if (StellarInstaller.canInstall(context)) {
-                            StellarInstaller.install(context)
-                        } else {
-                            StellarInstaller.openInstallPermissionSettings(context)
-                        }
-                    }
-                    2 -> ActivatePage(
-                        ok = shizukuRunning,
-                        onOpenStellar = { openApp(context, StellarInstaller.STELLAR_PACKAGE) },
-                        onOpenWirelessDebug = { openWirelessDebug(context) }
-                    )
-                    3 -> GrantPage(shizukuGranted) {
-                        ShizukuManager.requestShizukuPermission()
-                    }
-                    4 -> AccessibilityPage(accessibilityOk) {
+                    1 -> AccessibilityPage(accessibilityOk) {
                         try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Throwable) {}
                     }
-                    5 -> OverlayPage(overlayOk) {
+                    2 -> OverlayPage(overlayOk) {
                         try {
                             context.startActivity(
                                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
@@ -194,10 +169,10 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                             )
                         } catch (_: Throwable) {}
                     }
-                    6 -> RecordPage(recordOk) {
+                    3 -> RecordPage(recordOk) {
                         recordLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
-                    7 -> DonePage(
+                    4 -> DonePage(
                         onFinish = onFinish,
                         onRegisterDeepSeek = { openUrl(context, "https://platform.deepseek.com/") },
                         onRegisterDashScope = { openUrl(context, "https://bailian.console.aliyun.com/") }
@@ -209,7 +184,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 
             // 进度点
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(8) { i ->
+                repeat(5) { i ->
                     Text(
                         text = if (i == pagerState.currentPage) "●" else if (stepOk(i)) "✓" else "○",
                         color = when {
@@ -237,7 +212,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                if (pagerState.currentPage < 7) {
+                if (pagerState.currentPage < 4) {
                     Button(
                         onClick = {
                             scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
@@ -322,7 +297,7 @@ private fun MimTipsDialog(onDismiss: () -> Unit, onOpenAppInfo: () -> Unit) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "这类系统会在息屏后主动掐掉无障碍和前台服务，不做下面三步，" +
-                        "「读屏」和「操作手机」会时好时坏。",
+                        "游戏陪玩（看画面、说话）会时好时坏。",
                     style = MaterialTheme.typography.bodyMedium,
                     lineHeight = 20.sp
                 )
@@ -332,8 +307,7 @@ private fun MimTipsDialog(onDismiss: () -> Unit, onOpenAppInfo: () -> Unit) {
                 Text("③ 电池 → 后台耗电管理 → 允许后台高耗电 / 无限制", style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    "如果这三步做完 Shizuku 还是起不来，宏月会自动切换成「纯数字生命」：" +
-                        "只能陪你聊天，不再尝试操作手机，也不会再反复弹失败提示。",
+                    "如果这三步不做，系统会在息屏后掐掉无障碍，宏月就「看」不到屏幕、也不能开口陪你说话。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp
@@ -415,9 +389,9 @@ private fun GrantPage(ok: Boolean, onGrant: () -> Unit) {
 @Composable
 private fun AccessibilityPage(ok: Boolean, onOpen: () -> Unit) {
     StepLayout(
-        title = "第四步：开启无障碍",
+        title = "第一步：开启无障碍",
         icon = if (ok) "✅" else "👁",
-        desc = if (ok) "无障碍服务已开启" else "让 Agent 能「看到」屏幕。\n点「去开启」，在列表找到「宏月」并打开开关。",
+        desc = if (ok) "无障碍服务已开启" else "让宏月能「看到」屏幕（游戏陪玩靠它看画面）。\n点「去开启」，在列表找到「宏月」并打开开关。",
         action = if (!ok) "去开启" else null,
         onAction = onOpen
     )
@@ -426,9 +400,9 @@ private fun AccessibilityPage(ok: Boolean, onOpen: () -> Unit) {
 @Composable
 private fun OverlayPage(ok: Boolean, onOpen: () -> Unit) {
     StepLayout(
-        title = "第五步：开启悬浮窗",
+        title = "第二步：开启悬浮窗",
         icon = if (ok) "✅" else "🪟",
-        desc = if (ok) "悬浮窗已开启" else "让 Agent 能显示思考过程和运行灯。\n点「去开启」，允许「显示在其他应用上层」。",
+        desc = if (ok) "悬浮窗已开启" else "让宏月能把说的话飘在屏幕上（灵动岛气泡）。\n点「去开启」，允许「显示在其他应用上层」。",
         action = if (!ok) "去开启" else null,
         onAction = onOpen
     )
@@ -437,9 +411,9 @@ private fun OverlayPage(ok: Boolean, onOpen: () -> Unit) {
 @Composable
 private fun RecordPage(ok: Boolean, onRequest: () -> Unit) {
     StepLayout(
-        title = "第六步：开启麦克风",
+        title = "第三步：开启麦克风",
         icon = if (ok) "✅" else "🎤",
-        desc = if (ok) "录音权限已开启" else "让 Agent 能听「你好高总」唤醒。\n点「去开启」，在弹窗点「允许」。",
+        desc = if (ok) "录音权限已开启" else "让宏月能听「你好高总」唤醒。\n点「去开启」，在弹窗点「允许」。",
         action = if (!ok) "去开启" else null,
         onAction = onRequest
     )
